@@ -12,6 +12,10 @@ import {
   variableProductParamsSchema,
 } from '../src/admin/variable-products/variable-products.schema.js';
 import { defineProductVariant } from '../src/models/product-variant.model.js';
+import {
+  createProductSchema,
+  updateProductSchema,
+} from '../src/admin/products/products.schema.js';
 import { buildRouter } from '../src/shared/routes.js';
 import { HttpError } from '../src/shared/errors.js';
 
@@ -96,13 +100,6 @@ function fixture({
       },
     };
   }
-  const definitions = [
-    { name: 'Size', values: ['M', 'L', 'XL', 'XXL'] },
-    { name: 'Color', values: ['Red', 'Blue'] },
-    { name: 'Weight', values: ['100 g', '200 g'] },
-    { name: 'Volume', values: ['250 ml', '500 ml'] },
-    { name: 'Count', values: ['1', '2'] },
-  ];
   const dependencies = {
     sequelize: {
       async transaction(options, callback) {
@@ -181,10 +178,8 @@ function fixture({
       },
     },
     VariantAttribute: {
-      async findAll(options) {
-        txCheck(options, 'attribute.find');
-        assert.equal(options.lock, active.LOCK.SHARE);
-        return definitions.filter((row) => options.where.name[Op.in].includes(row.name));
+      async findAll() {
+        assert.fail('Variable Product APIs must not query Variant Master');
       },
     },
     productValues(input) {
@@ -286,9 +281,16 @@ test('POST creates a variable parent, details and variants atomically', async ()
   assert.equal(f.trace.at(-1), 'commit');
 });
 
-test('dynamic Weight, Volume and Count attributes use the existing master', async () => {
+test('multiple custom attributes preserve exact names and values without a master lookup', async () => {
   const f = fixture();
-  const attributes = { Weight: '100 g', Volume: '250 ml', Count: '2' };
+  const attributes = {
+    Weight: '750g',
+    Volume: '750ml',
+    Count: '25',
+    Colour: 'Purple',
+    'Pack Type': 'Family Pack',
+    'Custom Name': 'MiXeD Case / 01',
+  };
   const res = await f.call(
     'create',
     createInput({ variants: [variantInput('PACK', attributes)] }),
@@ -327,7 +329,7 @@ test('GET returns complete parent and every variant without precision loss or wr
   );
 });
 
-test('PATCH changes a variant, adds XXL, and preserves omitted variants and IDs', async () => {
+test('PATCH changes custom attributes, adds XXXL, and preserves omitted variants and IDs', async () => {
   const unchanged = storedVariant({
     id: '1000000001',
     sku: 'TEE-L',
@@ -340,10 +342,10 @@ test('PATCH changes a variant, adds XXL, and preserves omitted variants and IDs'
       {
         id: '1000000000',
         sku: 'TEE-XL-BLUE',
-        attributes: { Size: 'XL', Color: 'Blue' },
+        attributes: { Size: 'X', 'Pack Type': 'Family Pack' },
         sale_price: 70,
       },
-      variantInput('TEE-XXL', { Size: 'XXL', Color: 'Red' }),
+      variantInput('TEE-XXXL', { Size: 'XXXL', Colour: 'Purple' }),
     ],
   });
   assert.equal(res.body.data.product_name, 'Updated tee');
@@ -351,8 +353,12 @@ test('PATCH changes a variant, adds XXL, and preserves omitted variants and IDs'
   assert.equal(res.body.data.variants[0].id, '1000000000');
   assert.equal(res.body.data.variants[0].regular_price, '100.00');
   assert.equal(res.body.data.variants[0].sale_price, 70);
+  assert.deepEqual(res.body.data.variants[0].attributes, {
+    Size: 'X',
+    'Pack Type': 'Family Pack',
+  });
   assert.deepEqual(res.body.data.variants[1], unchanged);
-  assert.equal(res.body.data.variants[2].attributes.Size, 'XXL');
+  assert.equal(res.body.data.variants[2].attributes.Size, 'XXXL');
 });
 
 test('parent-only PATCH preserves all variants, including inactive rows', async () => {
@@ -466,14 +472,82 @@ test('PATCH checks partial price changes against stored prices', async () => {
   );
 });
 
-test('unknown master attribute and option are rejected', async () => {
-  for (const attributes of [{ Unknown: 'M' }, { Size: 'NOT-IN-MASTER' }]) {
+for (const attributes of [{ Size: 'X' }, { Size: 'XXXL' }, { 'Pack Type': 'Combo' }]) {
+  test(`POST and GET accept custom ${JSON.stringify(attributes)} without Variant Master`, async () => {
     const f = fixture();
+    const created = await request(f.app)
+      .post('/api/admin/variable-products')
+      .set('x-test-admin', 'yes')
+      .send(createInput({ variants: [variantInput('NEW', attributes)] }))
+      .expect(201);
+    assert.deepEqual(created.body.data.variants[0].attributes, attributes);
+    assert.deepEqual(f.state.variants[0].attributes, attributes);
+    const fetched = await request(f.app)
+      .get(`/api/admin/variable-products/${created.body.data.id}`)
+      .set('x-test-admin', 'yes')
+      .expect(200);
+    assert.deepEqual(fetched.body.data.variants[0].attributes, attributes);
+  });
+}
+
+test('attribute names and values remain case-sensitive for combination uniqueness', async () => {
+  const f = fixture();
+  const selections = [{ Size: 'X' }, { Size: 'x' }, { size: 'X' }];
+  const res = await f.call(
+    'create',
+    createInput({
+      variants: selections.map((attrs, i) => variantInput(`CASE-${i}`, attrs)),
+    }),
+  );
+  assert.deepEqual(
+    res.body.data.variants.map((row) => row.attributes),
+    selections,
+  );
+});
+
+test('PATCH edits inactive custom variants and preserves omitted historical variants', async () => {
+  const historical = storedVariant({
+    id: '1000000001',
+    sku: 'HISTORICAL',
+    attributes: { 'Retired Name': 'Original Value' },
+    is_active: false,
+    deleted_at: '2026-01-02T00:00:00.000Z',
+  });
+  const f = fixture({
+    products: [parent()],
+    variants: [storedVariant({ is_active: false }), historical],
+  });
+  const res = await f.call('update', {
+    variants: [{ id: '1000000000', attributes: { 'Pack Type': 'Single' } }],
+  });
+  assert.equal(res.body.data.variants[0].id, '1000000000');
+  assert.equal(res.body.data.variants[0].is_active, false);
+  assert.deepEqual(res.body.data.variants[0].attributes, { 'Pack Type': 'Single' });
+  assert.deepEqual(res.body.data.variants[1], historical);
+  const fetched = await f.call('get');
+  assert.deepEqual(fetched.body.data.variants, res.body.data.variants);
+});
+
+test('custom combinations cannot duplicate inactive or deleted variants, regardless of key order', async () => {
+  for (const deleted_at of [null, '2026-01-02T00:00:00.000Z']) {
+    const f = fixture({
+      products: [parent()],
+      variants: [
+        storedVariant({
+          attributes: { 'Pack Type': 'Family Pack', Size: 'X' },
+          is_active: false,
+          deleted_at,
+        }),
+      ],
+    });
+    const before = clone(f.state);
     await assert.rejects(
-      f.call('create', createInput({ variants: [variantInput('NEW', attributes)] })),
-      { status: 422 },
+      f.call('update', {
+        variants: [variantInput('NEW', { Size: 'X', 'Pack Type': 'Family Pack' })],
+      }),
+      { status: 409, message: 'Duplicate variant attribute combination' },
     );
-    assert.equal(f.state.products.length, 0);
+    assert.deepEqual(f.state, before);
   }
 });
 
@@ -491,7 +565,12 @@ test('POST rolls back parent, details and prior variant inserts on a later failu
   await assert.rejects(
     f.call(
       'create',
-      createInput({ variants: [variantInput(), variantInput('NEW', { Size: 'L' })] }),
+      createInput({
+        variants: [
+          variantInput('CUSTOM', { Size: 'X' }),
+          variantInput('NEW', { 'Pack Type': 'Combo' }),
+        ],
+      }),
     ),
     /Injected/,
   );
@@ -511,8 +590,8 @@ test('PATCH rolls back existing edits when a newly added variant fails', async (
     f.call('update', {
       product_name: 'Must roll back',
       variants: [
-        { id: '1000000000', sale_price: 70 },
-        variantInput('NEW', { Size: 'L' }),
+        { id: '1000000000', sale_price: 70, attributes: { Size: 'XXXL' } },
+        variantInput('NEW', { 'Pack Type': 'Family Pack' }),
       ],
     }),
     /Injected/,
@@ -573,22 +652,44 @@ test('schemas validate required fields, prices, stocks, attributes and immutable
     { variants: Array.from({ length: 501 }, () => variantInput()) },
     ...[
       { sku: '' },
+      { sku: undefined },
+      { sku: 'S'.repeat(101) },
+      { regular_price: undefined },
       { regular_price: -1 },
+      { regular_price: 10000000000 },
       { regular_price: 1.001 },
       { regular_price: Infinity },
       { regular_price: '100' },
       { regular_price: null },
       { sale_price: 101 },
       { sale_price: -1 },
+      { sale_price: 1.001 },
       { stock_quantity: -1 },
       { stock_quantity: 0.5 },
       { stock_quantity: 2147483648 },
       { weight_grams: -1 },
       { attributes: {} },
+      { attributes: undefined },
+      { attributes: null },
+      { attributes: [] },
+      { attributes: 'Size: X' },
+      { attributes: { '': 'X' } },
+      { attributes: { ['N'.repeat(101)]: 'X' } },
+      { attributes: { Size: 'X'.repeat(101) } },
+      {
+        attributes: Object.fromEntries(
+          Array.from({ length: 21 }, (_, i) => [`Name ${i}`, 'X']),
+        ),
+      },
       { attributes: { Size: '' } },
+      { attributes: { Size: ' ' } },
       { attributes: { Size: ' M' } },
       { attributes: { ' Size': 'M' } },
       { attributes: { Size: ['M'] } },
+      { attributes: { Size: { value: 'X' } } },
+      { attributes: { Size: null } },
+      { attributes: { Count: 25 } },
+      { attributes: { Custom: true } },
       { id: '1000000000' },
       { product_id: '9' },
       { deleted_at: null },
@@ -608,6 +709,80 @@ test('schemas validate required fields, prices, stocks, attributes and immutable
   );
   assert.equal(
     updateVariableProductSchema.safeParse({ variants: [{ sku: 'NEW' }] }).success,
+    false,
+  );
+});
+
+test('PATCH retains attribute, price and stock validation before any writes', async () => {
+  const f = fixture({ products: [parent()], variants: [storedVariant()] });
+  const before = clone(f.state);
+  for (const changes of [
+    { sku: '' },
+    { attributes: [] },
+    { attributes: {} },
+    { attributes: { ['N'.repeat(101)]: 'X' } },
+    { attributes: { Size: 'X'.repeat(101) } },
+    { attributes: { Size: ' X' } },
+    { attributes: { Count: 25 } },
+    { regular_price: -1 },
+    { regular_price: 1.001 },
+    { regular_price: 10000000000 },
+    { stock_quantity: -1 },
+    { stock_quantity: 1.5 },
+    { stock_quantity: 2147483648 },
+  ]) {
+    await assert.rejects(
+      f.call('update', { variants: [{ id: '1000000000', ...changes }] }),
+      ZodError,
+    );
+  }
+  assert.deepEqual(f.state, before);
+  assert.deepEqual(f.trace, []);
+});
+
+test('custom attributes accept the existing 100-character and 20-attribute boundaries', async () => {
+  const attributes = Object.fromEntries(
+    Array.from({ length: 19 }, (_, i) => [`Custom ${i}`, 'Value']),
+  );
+  attributes['N'.repeat(100)] = 'V'.repeat(100);
+  const f = fixture();
+  const res = await f.call(
+    'create',
+    createInput({ variants: [variantInput('LIMITS', attributes)] }),
+  );
+  assert.deepEqual(res.body.data.variants[0].attributes, attributes);
+});
+
+test('Simple Product schemas retain defaults, inventory and pricing validation without variants', () => {
+  const input = {
+    product_code: 'SIMPLE',
+    product_name: 'Simple product',
+    slug: 'simple-product',
+    mrp: 100,
+    selling_price: 80,
+    initial_inventory: { warehouse_id: 1, total_quantity: 5 },
+    details: { specifications: { 'Pack Type': 'Single' } },
+  };
+  const parsed = createProductSchema.parse(input);
+  assert.equal(parsed.product_type, 'simple');
+  assert.deepEqual(parsed.initial_inventory, input.initial_inventory);
+  assert.deepEqual(parsed.details, input.details);
+  assert.equal(Object.hasOwn(parsed, 'variants'), false);
+  assert.deepEqual(updateProductSchema.parse({ stock_quantity: 0 }), {
+    stock_quantity: 0,
+  });
+  for (const changes of [
+    { product_code: '' },
+    { product_name: '' },
+    { slug: '' },
+    { selling_price: 101 },
+    { selling_price: 1.001 },
+    { stock_quantity: -1 },
+    { variants: [variantInput()] },
+  ])
+    assert.equal(createProductSchema.safeParse({ ...input, ...changes }).success, false);
+  assert.equal(
+    updateProductSchema.safeParse({ variants: [variantInput()] }).success,
     false,
   );
 });
@@ -645,18 +820,46 @@ test('real route definitions enforce auth and validation, and support POST → G
   const created = await request(f.app)
     .post(path)
     .set('x-test-admin', 'yes')
-    .send(createInput())
+    .send(
+      createInput({
+        variants: [variantInput('CUSTOM', { Size: 'X', 'Pack Type': 'Combo' })],
+      }),
+    )
     .expect(201);
   const id = created.body.data.id;
   const variantId = created.body.data.variants[0].id;
-  await request(f.app).get(`${path}/${id}`).set('x-test-admin', 'yes').expect(200);
+  const fetched = await request(f.app)
+    .get(`${path}/${id}`)
+    .set('x-test-admin', 'yes')
+    .expect(200);
+  assert.deepEqual(fetched.body.data.variants[0].attributes, {
+    Size: 'X',
+    'Pack Type': 'Combo',
+  });
   const updated = await request(f.app)
     .patch(`${path}/${id}`)
     .set('x-test-admin', 'yes')
-    .send({ variants: [{ id: variantId, sale_price: 60 }] })
+    .send({
+      variants: [
+        {
+          id: variantId,
+          sale_price: 60,
+          attributes: { Size: 'XXXL', 'Custom Name': 'MiXeD Value' },
+        },
+      ],
+    })
     .expect(200);
   assert.equal(updated.body.data.variants[0].id, variantId);
   assert.equal(updated.body.data.variants[0].sale_price, 60);
+  const reloaded = await request(f.app)
+    .get(`${path}/${id}`)
+    .set('x-test-admin', 'yes')
+    .expect(200);
+  assert.equal(reloaded.body.data.variants[0].id, variantId);
+  assert.deepEqual(reloaded.body.data.variants[0].attributes, {
+    Size: 'XXXL',
+    'Custom Name': 'MiXeD Value',
+  });
 });
 
 test('actual Sequelize model matches supplied columns and always targets public when scoped', async () => {

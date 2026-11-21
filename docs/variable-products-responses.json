@@ -20,10 +20,10 @@
           {
             "id": "1000000000",
             "product_id": "42",
-            "sku": "TEE-M-RED",
-            "attributes": { "Size": "M", "Color": "Red" },
+            "sku": "TEE-X-PURPLE",
+            "attributes": { "Size": "X", "Colour": "Purple", "Pack Type": "Single" },
             "variant_name": null,
-            "display_name": "M / Red",
+            "display_name": "X / Purple / Single",
             "barcode": null,
             "weight_grams": null,
             "regular_price": "299.00",
@@ -72,8 +72,8 @@
           {
             "id": "1000000000",
             "product_id": "42",
-            "sku": "TEE-M-RED-V2",
-            "attributes": { "Size": "M", "Color": "Red" },
+            "sku": "TEE-X-PURPLE-V2",
+            "attributes": { "Size": "X", "Colour": "Purple", "Pack Type": "Combo" },
             "regular_price": "299.00",
             "sale_price": "229.00",
             "stock_quantity": 10,
@@ -92,8 +92,12 @@
           {
             "id": "1000000002",
             "product_id": "42",
-            "sku": "TEE-XXL-RED",
-            "attributes": { "Size": "XXL", "Color": "Red" },
+            "sku": "TEE-XXXL-PURPLE",
+            "attributes": {
+              "Size": "XXXL",
+              "Colour": "Purple",
+              "Pack Type": "Family Pack"
+            },
             "regular_price": "349.00",
             "sale_price": "299.00",
             "stock_quantity": 6,
@@ -106,12 +110,6 @@
   "duplicateCombination": {
     "status": 409,
     "body": { "error": "Duplicate variant attribute combination" }
-  },
-  "unknownOption": {
-    "status": 422,
-    "body": {
-      "error": "Unknown variant attribute or option; use the variant attribute master"
-    }
   },
   "invalidPrice": {
     "status": 422,

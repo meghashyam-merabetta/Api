@@ -28,11 +28,15 @@
 # across public.product_variants, including inactive and deleted rows.
 # Parent product SKUs retain the existing products-table uniqueness rules.
 #
-# attributes is an object of 1-20 exact master names and string options.
-# Names/options must already exist in GET /api/admin/variant-attributes.
-# Size, Color, Weight, Volume and Count are examples; no attribute is hardcoded.
-# Names/options are case-sensitive and must not have surrounding whitespace.
-# Use the existing master APIs to add an option such as XXL before using it.
+# attributes is a JSON object of 1-20 administrator-entered names/string values.
+# Each name/value must contain 1-100 characters without surrounding whitespace.
+# Names and values are case-sensitive and preserved exactly, including casing.
+# Variant Master membership is not required; these endpoints do not look up or
+# create master entries to authorize attributes. Master APIs remain available
+# for optional suggestions. No attribute name or value is hardcoded.
+# Examples: Size: X/XXXL, Weight: 750g, Volume: 750ml, Colour: Purple, Count: "25",
+# Pack Type: Single/Combo/Family Pack, Custom Name: any valid custom string.
+# Arrays, nested objects, null, numbers and booleans are invalid attribute values.
 # The CMS generates combinations and sends one row per combination in variants;
 # this API does not invent SKUs or expand a Cartesian matrix implicitly.
 # Attribute key order does not distinguish combinations.
@@ -47,7 +51,7 @@
 # Neither endpoint deletes variants. Deleted variants are returned by GET,
 # reserve their SKU/combination, and cannot be edited or restored through PATCH.
 # A SKU already held by a different variant cannot be swapped in one request.
-# Unchanged stored attribute values survive unrelated edits if a master changes.
+# Inactive variants can be edited. Historical attributes survive unrelated edits.
 #
 # GET: returns the full existing product response plus data.variants, sorted by
 # variant ID, including inactive/soft-deleted rows and their original attributes.
@@ -70,6 +74,17 @@
 # Legacy model binding and Simple Product handlers retain their prior behavior.
 # No customer catalog publishing or frontend integration is performed here.
 # Live schema, indexes, grants and connectivity have not been verified.
+# Local SQL inspection: 024-admin-catalog-details.sql defines JSONB attributes,
+# SKU/combination uniqueness, prices/stock checks and a parent foreign key, with
+# no Variant Master membership constraint. Later variant definitions in 025,
+# 026, 036-product-soft-delete and 038 add columns/indexes, not membership checks.
+# Trigger definitions in 036-independent-products-audit and 037 concern parent
+# products, categories, images, inventory and history; no checked-in definition
+# was found enforcing variant master membership. This is not a live schema dump:
+# deployed triggers/functions, rules, policies and grants remain unverified.
+# The reported live chk_attributes_object and named constraints are not fully
+# represented in the checked-in base SQL. No schema changes are needed by this
+# code change or authorized here; investigate any deployed mismatch separately.
 #
 # ERRORS
 # 401: existing admin authentication failure.
@@ -77,7 +92,7 @@
 # 404: missing or deleted parent product.
 # 409: duplicate SKU/combination/unique parent fields; non-variable parent;
 #      deleted variant edit; concurrent transaction conflict (retry).
-# 422: invalid body/ID, unknown master option/reference, foreign variant ID,
+# 422: invalid body/ID, unknown product reference, foreign variant ID,
 #      repeated variant ID, invalid prices or database value constraints.
 # 413: request exceeds the JSON body limit.
 # All errors use the existing { "error": "..." } envelope; schema validation
@@ -100,8 +115,8 @@ Content-Type: application/json
   },
   "variants": [
     {
-      "sku": "TEE-M-RED",
-      "attributes": { "Size": "M", "Color": "Red" },
+      "sku": "TEE-X-PURPLE",
+      "attributes": { "Size": "X", "Colour": "Purple", "Pack Type": "Single" },
       "regular_price": 299,
       "sale_price": 249,
       "stock_quantity": 10,
@@ -121,7 +136,7 @@ Content-Type: application/json
 ### GET: load editor; response includes all associated variants (200 OK)
 GET {{baseUrl}}/api/admin/variable-products/{{productId}}
 
-### PATCH: edit existing variant and add XXL, preserving omitted L (200 OK)
+### PATCH: edit custom values and add XXXL, preserving omitted L (200 OK)
 PATCH {{baseUrl}}/api/admin/variable-products/{{productId}}
 Origin: {{cmsOrigin}}
 Content-Type: application/json
@@ -131,12 +146,13 @@ Content-Type: application/json
   "variants": [
     {
       "id": "{{variantId}}",
-      "sku": "TEE-M-RED-V2",
+      "sku": "TEE-X-PURPLE-V2",
+      "attributes": { "Size": "X", "Colour": "Purple", "Pack Type": "Combo" },
       "sale_price": 229
     },
     {
-      "sku": "TEE-XXL-RED",
-      "attributes": { "Size": "XXL", "Color": "Red" },
+      "sku": "TEE-XXXL-PURPLE",
+      "attributes": { "Size": "XXXL", "Colour": "Purple", "Pack Type": "Family Pack" },
       "regular_price": 349,
       "sale_price": 299,
       "stock_quantity": 6,
@@ -150,6 +166,36 @@ Content-Type: application/json
 #   node --test scripts/variable-products.test.js
 # The test suite injects in-memory persistence, and intercepts Sequelize SQL
 # generation. It does not import the application/database configuration or read
-# .env files. Its HTTP test only uses a temporary loopback Express server.
+# .env files. Its HTTP tests only use temporary loopback Express servers.
 # Do not use npm test for this verification: that invokes unrelated suites which
 # may load configuration or run database tests.
+#
+# CMS INTEGRATION
+# Allow free-text attribute names/values or creatable selectors; master options
+# may be suggestions but must not block saving or require a master-create call.
+# Send exact string selections as variants[].attributes to these endpoints;
+# keep existing IDs as strings on PATCH and retain the complete attributes map.
+# Keep SKU/price/stock/length validation and inactive/deleted-row behavior.
+# The separate legacy saveVariant handler still validates against Variant Master;
+# its route definitions are not mounted by the current product router. Use
+# /api/admin/variable-products for this dynamic workflow.
+#
+# UAT / DEPLOYMENT CHECKLIST (for a separately authorized release; not executed)
+# 1. Review the backend-only diff and run the offline tests on Node >=24 <27.
+# 2. Have the DBA inspect the deployed public.product_variants columns, checks,
+#    unique constraints/indexes, triggers and their functions, rules, policies
+#    and role grants read-only. Confirm no hidden membership enforcement and
+#    compatibility with the existing model, including deleted_at and galleries.
+#    Stop for investigation if incompatible; do not run migrations for this change.
+# 3. In an authorized UAT environment, create X/XXXL/Pack Type and multi-attribute
+#    variants with fresh SKUs; GET must preserve exact casing and string values.
+# 4. PATCH custom values using existing IDs, add a variant, and omit another.
+#    Reload and confirm IDs, omitted variants, inactive and historical rows.
+# 5. Verify duplicate SKU/combination and invalid price/stock/attribute rejection,
+#    unchanged authentication, and Simple Product create/read/edit behavior.
+#    Verify rollback with injected failures locally, not by disrupting UAT/production.
+# 6. Coordinate the CMS free-text change, then release through the approved backend
+#    deployment process. No database migration, master seeding or backfill is needed.
+# 7. Monitor validation errors and transaction failures. A backend rollback restores
+#    master validation for new/changed selections; existing custom JSONB values
+#    remain stored/readable but may be uneditable until the dynamic code is restored.

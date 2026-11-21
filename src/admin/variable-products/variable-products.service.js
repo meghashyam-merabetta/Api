@@ -33,7 +33,6 @@ export function createVariableProductHandlers({
   sequelize,
   Product,
   ProductVariant,
-  VariantAttribute,
   productValues,
   saveDetails,
   getFullProduct,
@@ -162,33 +161,8 @@ export function createVariableProductHandlers({
           throw new HttpError(409, 'Variant SKU already in use');
     }
 
-    const attributesToValidate = planned.filter(
-      ({ input, previous, value }) =>
-        !previous ||
-        (input.attributes &&
-          combination(value.attributes) !== combination(previous.attributes)),
-    );
-    const names = [
-      ...new Set(
-        attributesToValidate.flatMap(({ value }) => Object.keys(value.attributes)),
-      ),
-    ];
-    if (names.length) {
-      const definitions = await VariantAttribute.findAll({
-        where: { name: { [Op.in]: names } },
-        order: [['id', 'ASC']],
-        transaction: tx,
-        lock: tx.LOCK.SHARE,
-      });
-      const allowed = new Map(definitions.map((row) => [row.name, row.values]));
-      for (const { value } of attributesToValidate)
-        for (const [name, option] of Object.entries(value.attributes))
-          if (!allowed.get(name)?.includes(option))
-            throw new HttpError(
-              422,
-              'Unknown variant attribute or option; use the variant attribute master',
-            );
-    }
+    // Attribute structure and limits are validated by the request schema.
+    // Names and values are administrator-entered; no master membership is required.
     return planned;
   }
 
