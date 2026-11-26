@@ -12,6 +12,10 @@ import { resolveCoupon } from '../coupons/routes.js';
 import { couponDiscount } from '../coupons/pricing.js';
 import { reserveStock, settleStock } from './inventory.js';
 import { sellableProduct } from '../products/catalog.js';
+import {
+  activateSubscriptionForOrder,
+  geocodeLocation,
+} from '../senior-living/senior-living.service.js';
 import { paymentReturnUrl } from '../hdfc/return-token.js';
 export function isTestCheckout(row) {
   return (
@@ -236,7 +240,10 @@ export async function applyPaymentStatus(id, data) {
         transaction,
       },
     );
-    if (status === 'CHARGED' && !testOrder) await promoteCheckout(id, transaction);
+    if (status === 'CHARGED' && !testOrder) {
+      await promoteCheckout(id, transaction);
+      await activateSubscriptionForOrder(id, transaction);
+    }
     return {
       ...row,
       payment_status: status,
@@ -284,6 +291,9 @@ export async function createOrder(req, res) {
       422,
       'Add your mobile number and email to your profile before payment.',
     );
+  const seniorLivingCoords = b.seniorLivingLocation
+    ? await geocodeLocation(b.seniorLivingLocation)
+    : { lat: null, lng: null };
   const fingerprint = createHash('sha256')
     .update(
       JSON.stringify({
@@ -321,21 +331,67 @@ export async function createOrder(req, res) {
       subtotal += unit * item.quantity;
       items.push({ ...item, snapshot: product });
     }
+    const isSeniorLivingOrder = items.some(
+      (i) => i.snapshot?.sku === env.SENIOR_LIVING_PRODUCT_CODE,
+    );
+    if (isSeniorLivingOrder && cod) {
+      throw new HttpError(400, 'Senior Living subscription requires online payment.');
+    }
+    if (isSeniorLivingOrder && !b.seniorLivingLocation) {
+      throw new HttpError(
+        400,
+        'seniorLivingLocation (area, city, state, pinCode) is required.',
+      );
+    }
     const coupon = await resolveCoupon(b.couponCode, 'products', transaction);
     const discount = couponDiscount(subtotal, coupon);
     const pricingSettings = await readPricingSettings(transaction);
-    const delivery = chargeBelow(
-      subtotal,
-      pricingSettings.product_delivery_below_paise,
-      pricingSettings.product_delivery_charge_paise,
-    );
-    const handling = chargeBelow(
-      subtotal,
-      pricingSettings.product_handling_below_paise,
-      pricingSettings.product_handling_charge_paise,
-    );
+    const delivery = isSeniorLivingOrder
+      ? 0
+      : chargeBelow(
+          subtotal,
+          pricingSettings.product_delivery_below_paise,
+          pricingSettings.product_delivery_charge_paise,
+        );
+    const handling = isSeniorLivingOrder
+      ? 0
+      : chargeBelow(
+          subtotal,
+          pricingSettings.product_handling_below_paise,
+          pricingSettings.product_handling_charge_paise,
+        );
     const total = subtotal - discount + delivery + handling;
     const id = await nextOrderId(transaction);
+    if (isSeniorLivingOrder) {
+      await sequelize.query(
+        `INSERT INTO oldagehome.senior_living_subscriptions (
+           customer_id, plan_code, amount_paise, duration_months,
+           unlock_limit, search_radius_km, area, city, state, pin_code,
+           target_lat, target_lng, status, payment_order_id, request_key
+         ) VALUES (
+           :customerId, 'senior-living-6m', :amountPaise, 6,
+           :unlockLimit, :searchRadiusKm, :area, :city, :state, :pinCode,
+           :targetLat, :targetLng, 'pending', :paymentOrderId, :requestKey
+         )`,
+        {
+          replacements: {
+            customerId: customer.id,
+            amountPaise: total,
+            unlockLimit: env.SENIOR_LIVING_UNLOCK_LIMIT,
+            searchRadiusKm: env.SENIOR_LIVING_SEARCH_RADIUS_KM,
+            area: b.seniorLivingLocation.area,
+            city: b.seniorLivingLocation.city,
+            state: b.seniorLivingLocation.state,
+            pinCode: b.seniorLivingLocation.pinCode,
+            targetLat: seniorLivingCoords.lat,
+            targetLng: seniorLivingCoords.lng,
+            paymentOrderId: id,
+            requestKey: b.requestKey,
+          },
+          transaction,
+        },
+      );
+    }
     const payload = {
       id,
       kind: 'products',

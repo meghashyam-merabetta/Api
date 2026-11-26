@@ -40,6 +40,11 @@ export function savedItemRoutes(kind) {
             replacements: { key: `${kind}:${req.credential.id}` },
             transaction,
           });
+          const isHomeWishlist = !cart && id.startsWith('home:');
+          const homeId = isHomeWishlist ? id.slice('home:'.length) : null;
+          if (isHomeWishlist && !z.uuid().safeParse(homeId).success) {
+            throw new HttpError(422, 'Invalid home ID');
+          }
           const products = id.startsWith('redcliffe:')
             ? await sequelize.query(
                 "SELECT id FROM lab_packages WHERE id=:id AND active AND lab_id='redcliffe'",
@@ -49,9 +54,18 @@ export function savedItemRoutes(kind) {
                   transaction,
                 },
               )
-            : cart
-              ? [await sellableProduct(id, quantity, transaction)]
-              : (await productCatalog(transaction)).products.filter((p) => p.id === id);
+            : isHomeWishlist
+              ? await sequelize.query(
+                  "SELECT id FROM oldagehome.poc_client WHERE id = :homeId AND status = 'ACTIVE'",
+                  {
+                    replacements: { homeId },
+                    type: QueryTypes.SELECT,
+                    transaction,
+                  },
+                )
+              : cart
+                ? [await sellableProduct(id, quantity, transaction)]
+                : (await productCatalog(transaction)).products.filter((p) => p.id === id);
           if (!products.length) throw new HttpError(422, 'Item is no longer available');
           const [count] = await sequelize.query(
             `SELECT count(*)::int AS total FROM ${table} WHERE customer_id=:customer AND item_id<>:id`,

@@ -96,6 +96,13 @@ const schema = z
       ),
     COOKIE_SAME_SITE: z.enum(['lax', 'strict', 'none']).default('lax'),
     TRUST_PROXY_HOPS: z.coerce.number().int().min(0).default(0),
+    SENIOR_LIVING_SEARCH_RADIUS_KM: z.coerce.number().int().min(1).max(500).default(20),
+    SENIOR_LIVING_UNLOCK_LIMIT: z.coerce.number().int().min(1).max(100).default(10),
+    SENIOR_LIVING_FALLBACK_NEARBY: z
+      .enum(['true', 'false'])
+      .default('true')
+      .transform((v) => v === 'true'),
+    SENIOR_LIVING_PRODUCT_CODE: z.string().trim().min(1).default('SENIOR-LIVING-6M'),
     LOG_LEVEL: z
       .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
       .default('info'),

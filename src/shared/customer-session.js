@@ -75,3 +75,15 @@ export async function authenticateCustomer(req, res, next) {
   }
   next();
 }
+
+export async function optionalAuthenticateCustomer(req, res, next) {
+  try {
+    await authenticateCustomer(req, res, next);
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 401) {
+      req.auth = null;
+      return next();
+    }
+    next(error);
+  }
+}
