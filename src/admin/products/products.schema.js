@@ -68,6 +68,10 @@ const detailFields = {
 
   manufacturer_name: optionalText(255),
   manufacturer_part_number: optionalText(100),
+  manufacturer_licence_no: optionalText(100),
+  marketed_by_licence_no: optionalText(100),
+  packer_name: optionalText(255),
+  packer_gst_no: optionalText(100),
   country_of_origin: optionalText(100),
   imported_by: optionalText(255),
   marketed_by: optionalText(255),
