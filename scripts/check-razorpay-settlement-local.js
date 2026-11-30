@@ -197,7 +197,8 @@ try {
     { customer, hash: createHash('sha256').update(token).digest('hex') });
   Object.assign(env, {
     RAZORPAY_ENVIRONMENT: 'production', RAZORPAY_KEY_ID: 'rzp_live_fixture',
-    PAYMENT_DEFAULT_PROVIDER: 'razorpay', RAZORPAY_ENABLED: true,
+    PAYMENT_DEFAULT_PROVIDER: 'hdfc', PAYMENT_WEB_PROVIDER: 'razorpay',
+    PAYMENT_WEB_ORIGIN: env.ALLOWED_ORIGINS[0], RAZORPAY_ENABLED: true,
   });
   const http = request(app);
   const checkoutRequest = {
@@ -207,6 +208,14 @@ try {
   };
   const native = (req) => req.set('X-App-Client', 'native').set('Authorization', 'Bearer ' + token);
   const browser = (req) => req.set('Origin', env.ALLOWED_ORIGINS[0]).set('Cookie', 'customer_auth=' + token);
+  env.RAZORPAY_KEY_SECRET = '';
+  const missingCredentials = await browser(http.post('/api/app/orders')).send(checkoutRequest).expect(503);
+  assert.equal(missingCredentials.body.error, 'Razorpay checkout is unavailable.');
+  env.RAZORPAY_KEY_SECRET = keySecret;
+  env.HDFC_JWT_KEY_ID = '';
+  const nativeUnavailable = await native(http.post('/api/app/orders')).send(checkoutRequest).expect(503);
+  assert.match(nativeUnavailable.body.error, /Payments are not configured/);
+  assert.equal(creationCalls, 0);
   await sql('ALTER INDEX product_checkouts_razorpay_order_uidx RENAME TO unavailable_order_index');
   await browser(http.post('/api/app/orders')).send(checkoutRequest).expect(503);
   assert.equal(creationCalls, 0);
@@ -250,10 +259,10 @@ try {
   assert.equal((await one('SELECT total_quantity FROM product_inventory WHERE id=101')).total_quantity, 1);
   assert.equal(creationCalls, 1);
 
-  Object.assign(env, { PAYMENT_DEFAULT_PROVIDER: 'razorpay', RAZORPAY_ENABLED: true });
+  env.RAZORPAY_ENABLED = true;
   const uncertain = { ...checkoutRequest, requestKey: 'http-fixture-timeout' };
   gatewayUnavailable = true;
-  await native(http.post('/api/app/orders')).send(uncertain).expect(502);
+  await browser(http.post('/api/app/orders')).send(uncertain).expect(502);
   gatewayUnavailable = false;
   const fenced = await browser(http.post('/api/app/orders')).send(uncertain).expect(202);
   assert.equal(fenced.body.razorpay, undefined);

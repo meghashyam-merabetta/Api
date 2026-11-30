@@ -4,10 +4,40 @@ import { createHmac } from 'node:crypto';
 import { env } from '../src/config/env.js';
 import { sequelize } from '../src/config/database.js';
 import { orderView, createOrder } from '../src/app/orders/orders.controller.js';
-import { checkoutPaymentProvider, resolvePaymentGateway } from '../src/app/payments/gateways.js';
+import { checkoutPaymentProvider, newCheckoutPaymentProvider, resolvePaymentGateway } from '../src/app/payments/gateways.js';
 import { razorpaySdk } from '../src/app/razorpay/client.js';
 
 const strategy = resolvePaymentGateway('razorpay');
+
+test('website rollout requires an authenticated cookie session and the configured allowed origin', (t) => {
+  const original = { ...env };
+  t.after(() => Object.assign(env, original));
+  const origin = 'https://website.example.test';
+  Object.assign(env, {
+    PAYMENT_DEFAULT_PROVIDER: 'hdfc', PAYMENT_WEB_PROVIDER: 'razorpay',
+    PAYMENT_WEB_ORIGIN: origin, ALLOWED_ORIGINS: [origin, 'https://other.example.test'],
+    RAZORPAY_ENABLED: true,
+  });
+  const select = (headers = {}, overrides = {}) => newCheckoutPaymentProvider({
+    get: (name) => ({ origin, ...headers })[name],
+    auth: { realm: 'app', sessionId: 'fixture-session' },
+    cookies: { customer_auth: 'fixture-cookie' },
+    validated: { paymentMethod: 'online' },
+    ...overrides,
+  });
+  assert.equal(select(), 'razorpay');
+  assert.equal(select({ 'x-app-client': 'native' }), 'hdfc');
+  assert.equal(select({ authorization: 'Bearer fixture', 'x-app-client': 'web' }), 'hdfc');
+  assert.equal(select({ 'x-app-client': 'web' }, { auth: undefined }), 'hdfc');
+  assert.equal(select({}, { cookies: {} }), 'hdfc');
+  assert.equal(select({ origin: 'https://other.example.test' }), 'hdfc');
+  assert.equal(select({ origin: undefined }), 'hdfc');
+  assert.equal(select({}, { validated: { paymentMethod: 'cod' } }), null);
+  assert.equal(checkoutPaymentProvider({ payload: { paymentProvider: 'hdfc' } }, select()), 'hdfc');
+  env.RAZORPAY_ENABLED = false;
+  assert.equal(select(), 'hdfc');
+  assert.equal(checkoutPaymentProvider({ payload: { paymentProvider: 'razorpay' } }, select()), 'razorpay');
+});
 const secret = 'mock-signing-key';
 const id = 'MB1234567890abcdef12';
 const order = { id: 'order_fixture', entity: 'order', receipt: id, amount: 12500, currency: 'INR', status: 'attempted' };

@@ -34,6 +34,8 @@ const schema = z
     HDFC_WEBHOOK_PASSWORD: z.string().default(''),
     RAZORPAY_ENABLED: z.enum(['true', 'false']).default('false').transform((value) => value === 'true'),
     PAYMENT_DEFAULT_PROVIDER: z.enum(['hdfc', 'razorpay']).default('hdfc'),
+    PAYMENT_WEB_PROVIDER: z.enum(['hdfc', 'razorpay']).default('hdfc'),
+    PAYMENT_WEB_ORIGIN: z.union([z.literal(''), z.url().refine((url) => new URL(url).origin === url)]).default(''),
     RAZORPAY_KEY_ID: z.string().trim().default(''),
     RAZORPAY_KEY_SECRET: z.string().default(''),
     RAZORPAY_ENVIRONMENT: z.enum(['sandbox', 'production']).default('sandbox'),

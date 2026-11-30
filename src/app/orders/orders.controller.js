@@ -9,7 +9,7 @@ import { HttpError } from '../../shared/errors.js';
 import { env } from '../../config/env.js';
 import { paymentUrl, requireGateway } from '../hdfc/client.js';
 import { paise } from '../payments/amount.js';
-import { checkoutPaymentProvider, resolvePaymentGateway } from '../payments/gateways.js';
+import { checkoutPaymentProvider, newCheckoutPaymentProvider, resolvePaymentGateway } from '../payments/gateways.js';
 import { settleRazorpay } from '../razorpay/settle.js';
 import { razorpayLaunchData, requireRazorpayActivation } from '../razorpay/activation.js';
 import { isTestCheckout, promoteCheckout, settleVerifiedPayment } from '../payments/settlement.js';
@@ -90,7 +90,7 @@ export function paymentGatewayMode(req) {
 export async function createOrder(req, res) {
   const b = req.validated;
   const cod = b.paymentMethod === 'cod';
-  const provider = cod ? null : env.PAYMENT_DEFAULT_PROVIDER;
+  const provider = newCheckoutPaymentProvider(req);
   const environment = provider === 'razorpay' ? env.RAZORPAY_ENVIRONMENT : env.HDFC_ENVIRONMENT;
   const testOrder = environment === 'sandbox';
   const gatewayAuthMode = paymentGatewayMode(req);

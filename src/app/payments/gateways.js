@@ -19,3 +19,16 @@ export function resolvePaymentGateway(provider) {
   if (!strategy) throw new Error('Unsupported payment provider');
   return strategy;
 }
+
+export function newCheckoutPaymentProvider(req) {
+  if (req.validated.paymentMethod === 'cod') return null;
+  const origin = req.get('origin');
+  // Match the existing customer-auth cookie branch and require an authenticated
+  // session and the explicitly configured website origin.
+  const website = req.auth?.realm === 'app' && req.auth.sessionId &&
+    req.get('authorization') === undefined && req.get('x-app-client') !== 'native' &&
+    req.cookies?.customer_auth && env.PAYMENT_WEB_ORIGIN &&
+    origin === env.PAYMENT_WEB_ORIGIN && env.ALLOWED_ORIGINS.includes(origin);
+  if (env.RAZORPAY_ENABLED && website && env.PAYMENT_WEB_PROVIDER === 'razorpay') return 'razorpay';
+  return env.PAYMENT_DEFAULT_PROVIDER;
+}
