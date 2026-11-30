@@ -17,13 +17,13 @@ test('sandbox verification uses gateway environment even in production runtime',
     assert.equal(verifiedStatus(row, { ...paid, status: 'AUTHORIZING' }), 'PENDING');
     for (const change of [{ amount: '99.00' }, { currency: 'USD' }, { merchant_id: 'wrong' }, { order_id: 'wrong' }])
       assert.throws(() => verifiedStatus(row, { ...paid, ...change }), /could not be verified/);
-    assert.equal(verifiedStatus(row, { ...paid, txn_id: '' }), 'FAILED');
-    assert.equal(verifiedStatus({ ...row, payload: {} }, paid), 'FAILED');
-    assert.equal(verifiedStatus({ ...row, payment_url: 'https://smartgateway.hdfcuat.bank.in.evil.test/pay' }, paid), 'FAILED');
+    assert.throws(() => verifiedStatus(row, { ...paid, txn_id: '' }), { status: 502 });
+    assert.throws(() => verifiedStatus({ ...row, payload: {} }, paid), { status: 502 });
+    assert.throws(() => verifiedStatus({ ...row, payment_url: 'https://smartgateway.hdfcuat.bank.in.evil.test/pay' }, paid), { status: 502 });
     env.NODE_ENV = 'production';
     assert.equal(verifiedStatus(row, paid), 'CHARGED');
     env.NODE_ENV = 'test'; env.HDFC_ENVIRONMENT = 'production';
-    assert.equal(verifiedStatus(row, paid), 'FAILED');
+    assert.throws(() => verifiedStatus(row, paid), { status: 502 });
   } finally { Object.assign(env, original); }
 });
 
