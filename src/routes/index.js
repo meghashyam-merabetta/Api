@@ -23,6 +23,8 @@ import { adminManagementRoutes } from '../admin/management/admin.routes.js';
 import { labRoutes } from '../app/labs/lab.routes.js';
 import { orderingRoutes } from '../admin/ordering/ordering.routes.js';
 import { getSettings, updateSettings, settingsSchema } from '../app/pricing/settings.js';
+import { courierCustomerRoutes } from '../app/xpressbees/routes.js';
+import { courierAdminRoutes } from '../admin/xpressbees/routes.js';
 
 // Register new modules here. Realm chooses authentication centrally.
 const modules = [
@@ -32,6 +34,8 @@ const modules = [
     { method: 'patch', path: '/', schema: settingsSchema, handler: updateSettings },
   ] },
   { path: '/admin/ordering', realm: 'admin', routes: orderingRoutes },
+  { path: '/admin', realm: 'admin', routes: courierAdminRoutes },
+  { path: '/app', realm: 'app', routes: courierCustomerRoutes },
   { path: '/app', realm: 'app', routes: bannerRoutes },
   { path: '/app', realm: 'app', routes: contactRoutes },
   { path: '/app', realm: 'app', routes: couponRoutes },

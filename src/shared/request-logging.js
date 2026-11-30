@@ -5,6 +5,7 @@ export function logRequestPayload(req, res, next) {
   if (req.path.startsWith('/api/app/customers/me/phone/')) return next();
   if (req.path.startsWith('/api/app/customers/me/email/')) return next();
   if (req.path.startsWith('/api/app/contact-enquiries')) return next();
+  if (req.path.startsWith('/api/admin/orders/') || req.path.startsWith('/api/admin/returns')) return next();
   if (req.path.startsWith('/api/app/auth/otp/')) return next();
   if (req.path.startsWith('/api/payments/') || req.path.startsWith('/api/app/orders'))
     return next();

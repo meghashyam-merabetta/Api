@@ -75,4 +75,9 @@ try {
   await sequelize.query(readFileSync(new URL('../sql/037-hdfc-sdk-sessions.sql', import.meta.url), 'utf8'));
   await sequelize.query(readFileSync(new URL('../sql/017-catalog-sync.sql', import.meta.url), 'utf8'));
   await sequelize.query(readFileSync(new URL('../sql/040-product-inventory-reservations.sql', import.meta.url), 'utf8'));
+  await sequelize.query(readFileSync(new URL('../sql/042-xpressbees-shipments.sql', import.meta.url), 'utf8'));
+  await sequelize.query(readFileSync(new URL('../sql/043-xpressbees-tracking.sql', import.meta.url), 'utf8'));
+  await sequelize.query(readFileSync(new URL('../sql/044-product-returns.sql', import.meta.url), 'utf8'));
+  await sequelize.query(readFileSync(new URL('../sql/045-return-items.sql', import.meta.url), 'utf8'));
+  await sequelize.query(readFileSync(new URL('../sql/046-return-approvals.sql', import.meta.url), 'utf8'));
 } finally { await sequelize.close(); }
