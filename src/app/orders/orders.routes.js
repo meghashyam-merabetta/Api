@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { couponCodeSchema } from '../coupons/routes.js';
 import { addressSchema } from '../customers/customer.schema.js';
-import { createOrder, getOrder, listOrders, getPaymentSession } from './orders.controller.js';
+import { createOrder, getOrder, listOrders, getPaymentSession, confirmOrderPayment } from './orders.controller.js';
 export const orderSchema = z
   .object({
     paymentMethod: z.enum(['online', 'cod']).default('online'),
@@ -25,6 +25,16 @@ export const orderSchema = z
   })
   .strict();
 export const orderRoutes = [
+  {
+    method: 'post', path: '/orders/:id/payment-confirmation',
+    params: z.object({ id: z.string().regex(/^MB(?:[0-9]{11}|[a-f0-9]{18})$/) }),
+    schema: z.object({
+      razorpay_order_id: z.string().max(255).regex(/^order_[a-zA-Z0-9]+$/),
+      razorpay_payment_id: z.string().max(255).regex(/^pay_[a-zA-Z0-9]+$/),
+      razorpay_signature: z.string().regex(/^[a-f0-9]{64}$/i),
+    }).strict(),
+    handler: confirmOrderPayment,
+  },
   {
     method: 'get', path: '/orders/:id/payment-session',
     params: z.object({ id: z.string().regex(/^MB(?:[0-9]{11}|[a-f0-9]{18})$/) }),

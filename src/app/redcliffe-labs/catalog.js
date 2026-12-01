@@ -7,6 +7,7 @@ import { paths, providerRequest, providerSucceeded } from './client.js';
 import { catalogSyncDue } from './catalog-schedule.js';
 import { specimenInstructions } from './instructions.js';
 import { normalizeParameters } from './parameters.js';
+import { env } from '../../config/env.js';
 
 export function normalizePackage(row) {
   const code = String(row.code || '').trim();
@@ -71,81 +72,99 @@ export async function syncPackages() {
   if (syncing) return syncing;
   syncing = (async () => {
     while (true) {
-      const more = await sequelize.transaction({ logging: false }, async (transaction) => {
-        const options = { transaction, type: QueryTypes.SELECT, logging: false };
-        const [lock] = await sequelize.query(
-          "SELECT pg_try_advisory_xact_lock(hashtext('redcliffe-catalog')) AS acquired",
-          options,
-        );
-        if (!lock.acquired) return false;
-        const [state] = await sequelize.query(
-          "SELECT * FROM lab_catalog_sync WHERE lab_id='redcliffe' FOR UPDATE",
-          options,
-        );
-        if (!state) return false;
-        if (state.retry_at && new Date(state.retry_at).getTime() > Date.now())
-          return false;
-        if (!catalogSyncDue(state)) return false;
-        if (state.status === 'idle' || state.status === 'complete') {
-          await sequelize.query(
-            "UPDATE lab_catalog_sync SET status='syncing',next_page=1,pages_done=0,processed=0,total=0,started_at=now(),error=NULL,retry_at=NULL WHERE lab_id='redcliffe'",
-            { transaction, logging: false },
+      const more = await sequelize.transaction(
+        { logging: false },
+        async (transaction) => {
+          const options = { transaction, type: QueryTypes.SELECT, logging: false };
+          const [lock] = await sequelize.query(
+            "SELECT pg_try_advisory_xact_lock(hashtext('redcliffe-catalog')) AS acquired",
+            options,
           );
-          state.next_page = 1;
-          state.processed = 0;
-        }
-        // The savepoint lets a failed page roll back without losing earlier pages or its checkpoint.
-        try {
-          return await sequelize.transaction({ transaction, logging: false }, async (pageTransaction) => {
-            const page = state.next_page;
-            const body = await providerRequest(paths.packages, { page });
-            const result = parseCatalogPage(body, page);
-            const rows = result.rows;
-            if (!result.next && Number(state.processed) + body.data.length < Math.max(Number(state.total) || 0, Number(body.count) || 0))
-              throw new HttpError(502, 'Incomplete catalogue page; previous tests retained.');
-            if (rows.length)
-              await sequelize.query(
-                "INSERT INTO lab_packages(id,lab_id,package_code,catalog_data,provider_data) SELECT r.id,'redcliffe',r.code,r.data,r.raw FROM jsonb_to_recordset(CAST(:rows AS jsonb)) AS r(id text,code text,data jsonb,raw jsonb) ON CONFLICT(id) DO UPDATE SET catalog_data=lab_packages.catalog_data || jsonb_build_object('price',EXCLUDED.catalog_data->'price','mrp',EXCLUDED.catalog_data->'mrp'),provider_data=EXCLUDED.provider_data,active=true,synced_at=now()",
-                {
-                  replacements: { rows: JSON.stringify(rows) },
-                  transaction: pageTransaction, logging: false,
-                },
-              );
-            if (!result.next && !state.processed && !rows.length)
-              throw new HttpError(502, 'Redcliffe has no bookable packages available.');
-            // Absence from a provider run is not a deletion: retain all saved tests.
+          if (!lock.acquired) return false;
+          const [state] = await sequelize.query(
+            "SELECT * FROM lab_catalog_sync WHERE lab_id='redcliffe' FOR UPDATE",
+            options,
+          );
+          if (!state) return false;
+          if (state.retry_at && new Date(state.retry_at).getTime() > Date.now())
+            return false;
+          if (!catalogSyncDue(state)) return false;
+          if (state.status === 'idle' || state.status === 'complete') {
             await sequelize.query(
-              "UPDATE lab_catalog_sync SET status=:status,next_page=:next,pages_done=pages_done+1,processed=processed + :count,total=:total,error=NULL,retry_at=NULL,completed_at=CASE WHEN :done THEN now() ELSE completed_at END WHERE lab_id='redcliffe'",
-              {
-                replacements: {
-                  status: result.next ? 'syncing' : 'complete',
-                  next: result.next || 1,
-                  count: body.data.length,
-                  total: Number(body.count) || 0,
-                  done: !result.next,
-                },
-                transaction: pageTransaction, logging: false,
+              "UPDATE lab_catalog_sync SET status='syncing',next_page=1,pages_done=0,processed=0,total=0,started_at=now(),error=NULL,retry_at=NULL WHERE lab_id='redcliffe'",
+              { transaction, logging: false },
+            );
+            state.next_page = 1;
+            state.processed = 0;
+          }
+          // The savepoint lets a failed page roll back without losing earlier pages or its checkpoint.
+          try {
+            return await sequelize.transaction(
+              { transaction, logging: false },
+              async (pageTransaction) => {
+                const page = state.next_page;
+                const body = await providerRequest(paths.packages, { page });
+                const result = parseCatalogPage(body, page);
+                const rows = result.rows;
+                if (
+                  !result.next &&
+                  Number(state.processed) + body.data.length <
+                    Math.max(Number(state.total) || 0, Number(body.count) || 0)
+                )
+                  throw new HttpError(
+                    502,
+                    'Incomplete catalogue page; previous tests retained.',
+                  );
+                if (rows.length)
+                  await sequelize.query(
+                    "INSERT INTO lab_packages(id,lab_id,package_code,catalog_data,provider_data) SELECT r.id,'redcliffe',r.code,r.data,r.raw FROM jsonb_to_recordset(CAST(:rows AS jsonb)) AS r(id text,code text,data jsonb,raw jsonb) ON CONFLICT(id) DO UPDATE SET catalog_data=lab_packages.catalog_data || jsonb_build_object('price',EXCLUDED.catalog_data->'price','mrp',EXCLUDED.catalog_data->'mrp'),provider_data=EXCLUDED.provider_data,active=true,synced_at=now()",
+                    {
+                      replacements: { rows: JSON.stringify(rows) },
+                      transaction: pageTransaction,
+                      logging: false,
+                    },
+                  );
+                if (!result.next && !state.processed && !rows.length)
+                  throw new HttpError(
+                    502,
+                    'Redcliffe has no bookable packages available.',
+                  );
+                // Absence from a provider run is not a deletion: retain all saved tests.
+                await sequelize.query(
+                  "UPDATE lab_catalog_sync SET status=:status,next_page=:next,pages_done=pages_done+1,processed=processed + :count,total=:total,error=NULL,retry_at=NULL,completed_at=CASE WHEN :done THEN now() ELSE completed_at END WHERE lab_id='redcliffe'",
+                  {
+                    replacements: {
+                      status: result.next ? 'syncing' : 'complete',
+                      next: result.next || 1,
+                      count: body.data.length,
+                      total: Number(body.count) || 0,
+                      done: !result.next,
+                    },
+                    transaction: pageTransaction,
+                    logging: false,
+                  },
+                );
+                return Boolean(result.next);
               },
             );
-            return Boolean(result.next);
-          });
-        } catch (error) {
-          await sequelize.query(
-            "UPDATE lab_catalog_sync SET status='retrying',error='Catalogue update interrupted. Retrying automatically.',retry_at=now()+interval '30 seconds' WHERE lab_id='redcliffe'",
-            { transaction, logging: false },
-          );
-          logger.warn(
-            {
-              page: state.next_page,
-              errorType: error?.name,
-              databaseCode: error?.original?.code,
-              httpStatus: error instanceof HttpError ? error.status : undefined,
-            },
-            'Catalogue page failed; saved pages retained',
-          );
-          return false;
-        }
-      });
+          } catch (error) {
+            await sequelize.query(
+              "UPDATE lab_catalog_sync SET status='retrying',error='Catalogue update interrupted. Retrying automatically.',retry_at=now()+interval '30 seconds' WHERE lab_id='redcliffe'",
+              { transaction, logging: false },
+            );
+            logger.warn(
+              {
+                page: state.next_page,
+                errorType: error?.name,
+                databaseCode: error?.original?.code,
+                httpStatus: error instanceof HttpError ? error.status : undefined,
+              },
+              'Catalogue page failed; saved pages retained',
+            );
+            return false;
+          }
+        },
+      );
       if (!more) break;
     }
   })().finally(() => {
@@ -177,6 +196,10 @@ export function parseCatalogPage(body, page) {
 }
 
 export function startCatalogSyncWorker() {
+  if (!env.REDCLIFFE_BASE_URL || !env.REDCLIFFE_API_KEY) {
+    logger.info('Redcliffe catalogue sync disabled; provider is not configured');
+    return () => {};
+  }
   const tick = () => {
     void syncPackages().catch(() =>
       logger.warn('Catalogue worker unavailable; will retry'),
@@ -200,9 +223,12 @@ export async function catalog(_req, res) {
       "SELECT status,pages_done,total,processed,completed_at,error FROM lab_catalog_sync WHERE lab_id='redcliffe'",
       { type: QueryTypes.SELECT },
     ),
-    ]);
+  ]);
   res.json({
-    data: rows.map((row) => ({ ...row.catalog_data, specimenInstructions: specimenInstructions(row.specimen_instructions) })),
+    data: rows.map((row) => ({
+      ...row.catalog_data,
+      specimenInstructions: specimenInstructions(row.specimen_instructions),
+    })),
     sync: states[0] || { status: 'idle' },
   });
 }
@@ -230,8 +256,15 @@ export async function parameters(req, res) {
   }
   res.json({
     data: normalizeParameters(body),
-    parameter: Number.isInteger(Number(body.parameter)) && body.parameter !== null && body.parameter !== undefined && Number(body.parameter) >= 0
-      ? Number(body.parameter)
-      : normalizeParameters(body).reduce((total, group) => total + group.parameters.length, 0),
+    parameter:
+      Number.isInteger(Number(body.parameter)) &&
+      body.parameter !== null &&
+      body.parameter !== undefined &&
+      Number(body.parameter) >= 0
+        ? Number(body.parameter)
+        : normalizeParameters(body).reduce(
+            (total, group) => total + group.parameters.length,
+            0,
+          ),
   });
 }

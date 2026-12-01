@@ -8,7 +8,10 @@ import {
   createCustomerSession,
   sendCustomerSession,
   clearCustomerCookie,
+  lockActiveCustomerSession,
 } from '../../shared/customer-session.js';
+import { unlinkCustomerInstallation } from '../push-devices/push-devices.controller.js';
+import { installationSchema } from '../push-devices/push-devices.schema.js';
 import {
   hashOtp,
   matchesOtp,
@@ -185,8 +188,19 @@ export async function verifyOtp(req, res) {
 }
 
 export async function logout(req, res) {
-  await models.customerLoginLog.destroy({
-    where: { id: req.auth.sessionId, customerId: req.credential.id },
+  const hasProof = req.get('X-Installation-Token') !== undefined;
+  const installation =
+    hasProof || Object.hasOwn(req.body ?? {}, 'installationId')
+      ? installationSchema.parse(req.body)
+      : null;
+  await sequelize.transaction(async (transaction) => {
+    await lockActiveCustomerSession(req.auth, transaction);
+    if (installation)
+      await unlinkCustomerInstallation(req, installation.installationId, transaction);
+    await models.customerLoginLog.destroy({
+      where: { id: req.auth.sessionId, customerId: req.auth.userId },
+      transaction,
+    });
   });
   clearCustomerCookie(res);
   res.status(204).end();

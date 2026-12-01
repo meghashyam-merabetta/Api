@@ -2,11 +2,13 @@ import { env } from '../config/env.js';
 import { sanitizeLogValue } from './log-sanitizer.js';
 
 export function logRequestPayload(req, res, next) {
+  if (/^\/api\/app\/push-devices(?:\/|$)/i.test(req.path)) return next();
+  if (/^\/api\/admin\/notifications(?:\/|$)/i.test(req.path)) return next();
   if (req.path.startsWith('/api/app/customers/me/phone/')) return next();
   if (req.path.startsWith('/api/app/customers/me/email/')) return next();
   if (req.path.startsWith('/api/app/contact-enquiries')) return next();
   if (req.path.startsWith('/api/app/auth/otp/')) return next();
-  if (req.path.startsWith('/api/payments/') || req.path.startsWith('/api/app/orders'))
+  if (/^\/api\/(?:payments|app\/orders)(?:\/|$)/i.test(req.path))
     return next();
   if (
     req.path.startsWith('/api/app/redcliffe') ||

@@ -6,6 +6,7 @@ import { HttpError } from '../../shared/errors.js';
 import { findOrder, syncOrder } from '../orders/orders.controller.js';
 import { verifyReturnToken } from './return-token.js';
 import { receiptHtml } from './receipt.js';
+import { checkoutPaymentProvider } from '../payments/gateways.js';
 export async function paymentWebhook(req, res) {
   if (!env.HDFC_WEBHOOK_USER || !env.HDFC_WEBHOOK_PASSWORD)
     throw new HttpError(503, 'Webhook is not configured');
@@ -29,7 +30,10 @@ export async function paymentWebhook(req, res) {
       let row;
       try { row = await findOrder(id); }
       catch (error) { if (error.status !== 404) throw error; }
-      if (row) { await syncOrder(row); result = 'verified'; }
+      if (row && checkoutPaymentProvider(row) !== 'razorpay') {
+        await syncOrder(row, { expectedProvider: 'hdfc' });
+        result = 'verified';
+      } else if (row) result = 'ignored_different_provider';
       else result = 'ignored_unknown_order';
     }
     await recordProviderCall({ ...log, httpStatus: 200, durationMs: Date.now() - start, responseBody: JSON.stringify({ order_id: id, request, result, response: { received: true } }) });
@@ -49,10 +53,12 @@ export async function paymentReturn(req, res) {
       throw new HttpError(400, 'Payment order reference does not match');
   }
   let row = await findOrder(id);
+  if (checkoutPaymentProvider(row) === 'razorpay')
+    throw new HttpError(409, 'Checkout belongs to a different payment provider.');
   let unverified = false;
   try {
     // Never trust the status/amount received through the browser callback.
-    row = await syncOrder(row, { force: true });
+    row = await syncOrder(row, { force: true, expectedProvider: 'hdfc' });
   } catch (error) {
     unverified = true;
     req.log?.warn({ orderId: id, status: error.status }, 'Return payment verification deferred');

@@ -10,6 +10,8 @@ import {
 import { paymentReturnUrl, verifyReturnToken } from '../src/app/hdfc/return-token.js';
 import { paymentReturn } from '../src/app/hdfc/callbacks.js';
 import { receiptHtml } from '../src/app/hdfc/receipt.js';
+import { gatewayTransport } from '../src/app/hdfc/transport.js';
+import { setupHdfc, bankRead, bankResponse } from '../test-support/hdfc.js';
 
 const id = 'MB1234567890abcdef12';
 const paid = {
@@ -22,8 +24,10 @@ const paid = {
   gateway: 'DUMMY',
   test_mode: true,
 };
-function setup(t) {
+function setup(t, { jwt = false } = {}) {
   const original = { ...env };
+  if (jwt) setupHdfc(t);
+  else t.after(() => Object.assign(env, original));
   Object.assign(env, {
     NODE_ENV: 'production',
     HDFC_ENVIRONMENT: 'sandbox',
@@ -32,7 +36,6 @@ function setup(t) {
     HDFC_CLIENT_ID: 'hdfcmaster',
     HDFC_RETURN_URL: 'https://uat.example.test/api/payments/hdfc/return',
   });
-  t.after(() => Object.assign(env, original));
   return {
     id,
     customer_id: 'unit-test-customer',
@@ -99,19 +102,20 @@ function response() {
   };
 }
 test('return ignores forged success, calls Status API and displays pending', async (t) => {
-  const row = setup(t);
+  const row = setup(t, { jwt: true });
   let calls = 0;
   t.mock.method(sequelize, 'transaction', async (fn) => fn({}));
   t.mock.method(sequelize, 'query', async (sql) =>
     sql.startsWith('SELECT * FROM product_checkouts') ? [row] : [],
   );
-  t.mock.method(globalThis, 'fetch', async (url) => {
+  t.mock.method(gatewayTransport, 'request', async (url, options) => {
     calls++;
-    assert.equal(url, `https://smartgateway.hdfcuat.bank.in/orders/${id}`);
+    assert.equal(url, 'https://smartgateway.hdfcuat.bank.in/v4/order-status');
+    assert.equal(options.method, 'POST');
+    assert.deepEqual(bankRead(JSON.parse(options.body)), { order_id: id });
     return {
-      ok: true,
       status: 200,
-      text: async () => JSON.stringify({ ...paid, status: 'AUTHORIZING' }),
+      text: JSON.stringify(bankResponse({ ...paid, status: 'AUTHORIZING' })),
     };
   });
   const res = response();
@@ -123,6 +127,7 @@ test('return ignores forged success, calls Status API and displays pending', asy
     res,
   );
   assert.equal(calls, 1);
+  assert.equal(res.statusCode, 200);
   assert.match(res.html, /Payment verification pending/);
   assert.match(res.html, /INR 123.45/);
   assert.doesNotMatch(res.html, /Download receipt/);
@@ -143,7 +148,7 @@ test('return rejects wrong order before accessing database', async (t) => {
 });
 test('paid return still verifies with gateway and offers receipt; outage cannot claim success', async (t) => {
   const row = {
-    ...setup(t),
+    ...setup(t, { jwt: true }),
     payment_status: 'CHARGED',
     transaction_id: 'audit-txn',
     payment_url: null,
@@ -154,10 +159,13 @@ test('paid return still verifies with gateway and offers receipt; outage cannot 
   );
   let fail = false,
     count = 0;
-  t.mock.method(globalThis, 'fetch', async () => {
+  t.mock.method(gatewayTransport, 'request', async (url, options) => {
     count++;
+    assert.equal(url, 'https://smartgateway.hdfcuat.bank.in/v4/order-status');
+    assert.equal(options.method, 'POST');
+    assert.deepEqual(bankRead(JSON.parse(options.body)), { order_id: id });
     if (fail) throw new Error('offline');
-    return { ok: true, status: 200, text: async () => JSON.stringify(paid) };
+    return { status: 200, text: JSON.stringify(bankResponse(paid)) };
   });
   const req = { params: { token: paymentReturnUrl(row).split('/').pop() }, query: {} };
   const success = response();
@@ -213,21 +221,21 @@ test('live charged settles reserved stock; sandbox charged only releases old res
   const row = setup(t);
   row.stock_state = 'reserved';
   row.payload.inventorySchema = 'team-v1';
+  row.payload.items = [{ id: 'product:7', quantity: 2, snapshot: { price: 61.73 } }];
   const statements = [];
   t.mock.method(sequelize, 'transaction', async (fn) => fn({}));
   t.mock.method(sequelize, 'query', async (sql) => {
     statements.push(sql);
     if (sql.startsWith('SELECT * FROM product_checkouts')) return [row];
-    if (sql.includes('count(*)::int pending')) return [{ pending: 1 }];
-    if (sql.includes('count(*)::int n')) return [{ n: 1 }];
-    if (sql.startsWith('SELECT DISTINCT i.product_id')) return [{ product_id: 7 }];
-    if (sql.startsWith('SELECT i.*,r.quantity'))
-      return [{ id: 1, product_id: 7, quantity: 2 }];
+    if (sql.startsWith('SELECT r.inventory_id,r.quantity FROM product_inventory_reservations'))
+      return [{ inventory_id: 1, quantity: 2 }];
     if (sql.startsWith('UPDATE product_inventory')) return [{ id: 1, product_id: 7 }];
     if (sql.startsWith('SELECT payload')) return [{ payload: row.payload }];
     return [];
   });
-  await applyPaymentStatus(id, paid);
+  const sandbox = await applyPaymentStatus(id, paid);
+  assert.equal(sandbox.stock_state, 'released');
+  assert.equal(sandbox.payload.fulfillmentBlocked, true);
   assert.ok(statements.some((sql) => sql.startsWith('UPDATE product_inventory')));
   assert.ok(statements.every((sql) => !sql.includes('total_quantity=total_quantity -')));
   assert.ok(statements.every((sql) => !sql.startsWith('INSERT INTO orders')));
@@ -235,12 +243,14 @@ test('live charged settles reserved stock; sandbox charged only releases old res
   env.HDFC_ENVIRONMENT = 'production';
   row.payload.paymentEnvironment = 'production';
   row.payment_url = 'https://smartgateway.hdfc.bank.in/pay/test';
-  await applyPaymentStatus(id, {
+  const live = await applyPaymentStatus(id, {
     ...paid,
     gateway: 'HDFC',
     gateway_id: 2,
     test_mode: false,
   });
+  assert.equal(live.stock_state, 'deducted');
+  assert.equal(live.payload.fulfillmentBlocked, false);
   assert.ok(statements.some((sql) => sql.includes('total_quantity=total_quantity -')));
   assert.ok(statements.some((sql) => sql.startsWith('INSERT INTO orders')));
 });

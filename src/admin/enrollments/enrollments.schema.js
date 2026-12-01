@@ -209,7 +209,7 @@ export const enrollmentAbortUploadSchema = z.object({
 
 export const enrollmentChunkedSubmissionSchema = z.object({
   payload: enrollmentMultipartBodySchema,
-  receipts: z.array(nonEmptyText(8000)).min(6).max(29),
+  receipts: z.array(nonEmptyText(8000)).max(29).optional().default([]),
 });
 
 export const enrollmentMediaUpdateSchema = z

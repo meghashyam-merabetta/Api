@@ -26,7 +26,7 @@ export const imageUrl = (key) =>
     ? `${env.IMAGE_LOCAL_BASE_URL.replace(/\/$/, '')}/${key}`
     : `https://${IMAGE_BUCKET}.s3.${env.IMAGE_S3_REGION}.amazonaws.com/${key}`;
 export const managedImageKey = (key) =>
-  /^upload\/(?:[0-9]+[a-j]\.(?:jpg|png|webp)|(?:products|categories|brands|banners)\/[0-9]+\/[0-9a-f-]{36}\.(?:jpg|png|webp)|labs\/[a-z0-9]+(?:-[a-z0-9]+)*\/[0-9a-f-]{36}\.(?:jpg|png|webp)|enrollments\/[0-9a-f-]{36}\/[A-Za-z]+\/[0-9a-f-]{36}\.(?:jpg|png|webp|pdf|doc|docx|mp4))$/.test(
+  /^upload\/(?:[0-9]+[a-j]\.(?:jpg|png|webp)|(?:products|categories|brands|banners)\/[0-9]+\/[0-9a-f-]{36}\.(?:jpg|png|webp)|(?:labs\/[a-z0-9]+(?:-[a-z0-9]+)*|notifications\/(?:logo|banner))\/[0-9a-f-]{36}\.(?:jpg|png|webp)|enrollments\/[0-9a-f-]{36}\/[A-Za-z]+\/[0-9a-f-]{36}\.(?:jpg|png|webp|pdf|doc|docx|mp4))$/.test(
     key,
   );
 
@@ -108,6 +108,25 @@ export async function isImageReferenced(key, transaction) {
     },
   );
   if (banners.length) return true;
+  const [notificationRefs] = await sequelize.query(
+    `SELECT to_regclass('public.notification_management') IS NOT NULL AS drafts,
+            to_regclass('public.notification_branding') IS NOT NULL AS branding`,
+    { type: QueryTypes.SELECT, transaction, logging: false },
+  );
+  if (notificationRefs?.drafts) {
+    const [draft] = await sequelize.query(
+      "SELECT 1 FROM public.notification_management n WHERE to_jsonb(n)->>'image_url'=:url LIMIT 1",
+      { replacements: { url }, type: QueryTypes.SELECT, transaction, logging: false },
+    );
+    if (draft) return true;
+  }
+  if (notificationRefs?.branding) {
+    const [brand] = await sequelize.query(
+      'SELECT 1 FROM public.notification_branding WHERE icon_url=:url',
+      { replacements: { url }, type: QueryTypes.SELECT, transaction, logging: false },
+    );
+    if (brand) return true;
+  }
   return false;
 }
 
@@ -137,11 +156,15 @@ export async function queueImageCleanup(key, transaction) {
 // New keys are immutable: replacement never overwrites the currently referenced object.
 export async function reserveImage(resource, resourceId, file) {
   const validResourceId =
-    resource === 'labs'
-      ? /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(String(resourceId))
-      : /^[1-9][0-9]*$/.test(String(resourceId));
+    resource === 'notifications'
+      ? ['logo', 'banner'].includes(resourceId)
+      : resource === 'labs'
+        ? /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(String(resourceId))
+        : /^[1-9][0-9]*$/.test(String(resourceId));
   if (
-    !['products', 'categories', 'brands', 'banners', 'labs'].includes(resource) ||
+    !['products', 'categories', 'brands', 'banners', 'labs', 'notifications'].includes(
+      resource,
+    ) ||
     !validResourceId
   ) {
     throw new HttpError(400, 'Invalid image resource');

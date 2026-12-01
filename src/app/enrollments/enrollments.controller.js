@@ -114,26 +114,14 @@ export async function createEnrollment(req, res) {
   res.status(201).json(created);
 }
 
-const requiredUploads = [
-  'registrationCertificate',
-  'panCard',
-  'addressProof',
-  'representativeIdProof',
-  'bankAccountDetails',
-  'digitalSignature',
-];
-
 // POST /api/app/enrollments/with-files (public multipart form)
 export async function createEnrollmentWithFiles(req, res) {
   const { poc_client: c, poc_admin: a } = req.validated;
   const uploads = { ...(req.files ?? {}) };
-  for (const field of requiredUploads) {
-    if (uploads[field]?.length !== 1)
-      throw new HttpError(400, `Upload exactly one ${field} file`);
-  }
   if ((uploads.facilityPhotographs?.length ?? 0) > 10)
     throw new HttpError(400, 'Upload at most 10 facilityPhotographs files');
-  uploads.digitalSignature = [await signatureAsJpeg(uploads.digitalSignature[0])];
+  if (uploads.digitalSignature?.length)
+    uploads.digitalSignature = [await signatureAsJpeg(uploads.digitalSignature[0])];
 
   const id = randomUUID();
   const reserved = new Map();
@@ -185,12 +173,12 @@ export async function createEnrollmentWithFiles(req, res) {
           designation: a.designation,
           mobileNumber: a.mobileNumber,
           emailAddress: a.emailAddress,
-          registrationCertificate: urls.registrationCertificate[0],
-          panCard: urls.panCard[0],
+          registrationCertificate: urls.registrationCertificate?.[0] ?? null,
+          panCard: urls.panCard?.[0] ?? null,
           gstCertificate: urls.gstCertificate?.[0] ?? null,
-          addressProof: urls.addressProof[0],
-          representativeIdProof: urls.representativeIdProof[0],
-          bankAccountDetails: urls.bankAccountDetails[0],
+          addressProof: urls.addressProof?.[0] ?? null,
+          representativeIdProof: urls.representativeIdProof?.[0] ?? null,
+          bankAccountDetails: urls.bankAccountDetails?.[0] ?? null,
           licensesCertificates: urls.licensesCertificates
             ? JSON.stringify(urls.licensesCertificates)
             : null,
@@ -199,7 +187,7 @@ export async function createEnrollmentWithFiles(req, res) {
           ownerName: a.ownerName,
           ownerPhone: a.ownerPhone,
           ownerEmail: a.ownerEmail,
-          digitalSignature: urls.digitalSignature[0],
+          digitalSignature: urls.digitalSignature?.[0] ?? null,
         },
         transaction,
       },
@@ -253,7 +241,9 @@ export async function createEnrollmentWithFiles(req, res) {
 export async function createEnrollmentFromReceipts(req, res) {
   const { payload, receipts } = req.validated;
   const { poc_client: c, poc_admin: a } = payload;
-  const { sessionId: id, grouped } = await verifyEnrollmentReceipts(receipts);
+  const { sessionId: id, grouped } = receipts.length
+    ? await verifyEnrollmentReceipts(receipts, { requireCompleteEnrollment: false })
+    : { sessionId: randomUUID(), grouped: {} };
   const urls = Object.fromEntries(
     Object.entries(grouped).map(([field, files]) => [
       field,
@@ -300,12 +290,12 @@ export async function createEnrollmentFromReceipts(req, res) {
           designation: a.designation,
           mobileNumber: a.mobileNumber,
           emailAddress: a.emailAddress,
-          registrationCertificate: urls.registrationCertificate[0],
-          panCard: urls.panCard[0],
+          registrationCertificate: urls.registrationCertificate?.[0] ?? null,
+          panCard: urls.panCard?.[0] ?? null,
           gstCertificate: urls.gstCertificate?.[0] ?? null,
-          addressProof: urls.addressProof[0],
-          representativeIdProof: urls.representativeIdProof[0],
-          bankAccountDetails: urls.bankAccountDetails[0],
+          addressProof: urls.addressProof?.[0] ?? null,
+          representativeIdProof: urls.representativeIdProof?.[0] ?? null,
+          bankAccountDetails: urls.bankAccountDetails?.[0] ?? null,
           licensesCertificates: urls.licensesCertificates
             ? JSON.stringify(urls.licensesCertificates)
             : null,
@@ -314,7 +304,7 @@ export async function createEnrollmentFromReceipts(req, res) {
           ownerName: a.ownerName,
           ownerPhone: a.ownerPhone,
           ownerEmail: a.ownerEmail,
-          digitalSignature: urls.digitalSignature[0],
+          digitalSignature: urls.digitalSignature?.[0] ?? null,
         },
         transaction,
       },
