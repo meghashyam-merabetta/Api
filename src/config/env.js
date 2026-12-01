@@ -72,6 +72,11 @@ const schema = z
     STPL_DLT_CONTENT_ID: z.string().trim().default(''),
     STPL_OTP_TEMPLATE: z.string().default(''),
     STPL_UNICODE: z.enum(['true', 'false']).default('false'),
+    FCM_PROJECT_ID: z.string().trim().default(''),
+    FCM_CLIENT_EMAIL: z.union([z.literal(''), z.email()]).default(''),
+    FCM_PRIVATE_KEY: z.string().default(''),
+    NOTIFICATION_PUBLIC_ORIGIN: z.string().trim().default(''),
+    NOTIFICATION_CLICK_ORIGINS: z.string().default(''),
     LOG_API_PAYLOADS: z
       .enum(['true', 'false'])
       .default('false')
@@ -129,6 +134,12 @@ const schema = z
       ctx.addIssue({
         code: 'custom',
         message: 'Set both APP_REVIEW_EMAIL and APP_REVIEW_OTP, or leave both empty',
+      });
+    const firebaseValues = [v.FCM_PROJECT_ID, v.FCM_CLIENT_EMAIL, v.FCM_PRIVATE_KEY];
+    if (firebaseValues.some(Boolean) && !firebaseValues.every(Boolean))
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Set FCM_PROJECT_ID, FCM_CLIENT_EMAIL and FCM_PRIVATE_KEY together',
       });
     if (v.APP_JWT_SECRET === v.ADMIN_JWT_SECRET)
       ctx.addIssue({ code: 'custom', message: 'JWT secrets must differ' });

@@ -14,6 +14,7 @@ import { authenticateCustomer } from '../shared/customer-session.js';
 import { adminAuth } from '../admin/auth/auth.controller.js';
 import { authRoutes as customerAuth } from '../app/auth/auth.routes.js';
 import { customerRoutes } from '../app/customers/customer.routes.js';
+import { pushDeviceRoutes } from '../app/push-devices/push-devices.routes.js';
 import { productRoutes } from '../app/products/products.routes.js';
 import { cartRoutes } from '../app/cart/cart.routes.js';
 import { wishlistRoutes } from '../app/wishlist/wishlist.routes.js';
@@ -25,6 +26,7 @@ import { variableProductHandlers } from '../admin/variable-products/variable-pro
 import { categoriesRoutes as adminCategories } from '../admin/categories/categories.routes.js';
 import { userRoutes as adminUsers } from '../admin/users/users.routes.js';
 import { adminManagementRoutes } from '../admin/management/admin.routes.js';
+import { notificationRoutes } from '../admin/notifications/notifications.routes.js';
 import { labRoutes } from '../app/labs/lab.routes.js';
 import { orderingRoutes } from '../admin/ordering/ordering.routes.js';
 import { warehousesRoutes } from '../admin/warehouses/warehouses.routes.js';
@@ -96,6 +98,7 @@ const modules = [
   { path: '/', realm: 'app', routes: labRoutes },
   { path: '/app/auth', realm: 'app', routes: customerAuth },
   { path: '/app/customers', realm: 'app', routes: customerRoutes },
+  { path: '/app/push-devices', realm: 'app', routes: pushDeviceRoutes },
   { path: '/app/products', realm: 'app', routes: productRoutes },
   { path: '/app/cart', realm: 'app', routes: cartRoutes },
   { path: '/app/wishlist', realm: 'app', routes: wishlistRoutes },
@@ -114,6 +117,7 @@ const modules = [
   { path: '/admin/categories', realm: 'admin', routes: adminCategories },
   { path: '/admin/users', realm: 'admin', routes: adminUsers },
   { path: '/admin/management', realm: 'admin', routes: adminManagementRoutes },
+  { path: '/admin/notifications', realm: 'admin', routes: notificationRoutes },
   { path: '/admin/banners', realm: 'admin', routes: adminBanners },
   { path: '/admin/coupons', realm: 'admin', routes: adminCoupons },
   { path: '/admin/labs', realm: 'admin', routes: adminLabs },

@@ -9,6 +9,7 @@ import {
 } from '../src/app/enrollments/enrollment-upload.js';
 import {
   enrollmentBodySchema,
+  enrollmentChunkedSubmissionSchema,
   enrollmentMediaUpdateSchema,
   enrollmentMultipartBodySchema,
 } from '../src/admin/enrollments/enrollments.schema.js';
@@ -133,6 +134,10 @@ test('enrollment route contracts keep JSON and add one safe multipart create end
   assert.equal(enrollmentBodySchema.safeParse(payload).success, false);
   assert.equal(enrollmentMultipartBodySchema.safeParse(payload).success, true);
   assert.equal(
+    enrollmentChunkedSubmissionSchema.safeParse({ payload }).success,
+    true,
+  );
+  assert.equal(
     enrollmentMediaUpdateSchema.safeParse({ clearFields: ['facilityVideo'] }).success,
     true,
   );
@@ -183,6 +188,14 @@ test('multipart enrollment accepts named images, documents, MP4 and required fie
   assert.equal(response.status, 200, JSON.stringify(response.body));
   assert.equal(response.body.fields.facilityPhotographs, 1);
   assert.equal(response.body.fields.digitalSignature, 1);
+});
+
+test('multipart enrollment accepts the form without document uploads', async () => {
+  const response = await withServer((server) =>
+    request(server).post('/enroll').field('payload', JSON.stringify(payload)),
+  );
+  assert.equal(response.status, 200, JSON.stringify(response.body));
+  assert.deepEqual(response.body.fields, {});
 });
 
 test('multipart enrollment rejects MIME spoofing and malformed JSON', async () => {

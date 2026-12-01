@@ -18,6 +18,8 @@ import { HttpError } from './shared/errors.js';
 import { paymentWebhook, paymentReturn } from './app/hdfc/callbacks.js';
 import { razorpayWebhook } from './app/razorpay/webhook.js';
 import { localImageDirectory } from './shared/image-client.js';
+import { notificationLogoPath } from './shared/notification-media.js';
+import { fileURLToPath } from 'node:url';
 
 const safeLogUrl = (url) =>
   url.split('?')[0].replace(/(\/payments\/hdfc\/return)\/[^/]+/, '$1/[redacted]');
@@ -46,6 +48,12 @@ app.use(
 );
 app.use(logRequestPayload);
 app.use(helmet());
+app.get(notificationLogoPath, (_req, res) =>
+  res.set('Cross-Origin-Resource-Policy', 'cross-origin').sendFile(
+    fileURLToPath(new URL('./app/email/assets/merabetta-logo.png', import.meta.url)),
+    { maxAge: '1d' },
+  ),
+);
 
 app.use(
   cors((req, callback) => {
@@ -61,6 +69,7 @@ app.use(
         'Content-Type',
         'Authorization',
         'X-App-Client',
+        'X-Installation-Token',
         'Idempotency-Key',
       ],
     });

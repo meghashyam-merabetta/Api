@@ -87,3 +87,25 @@ export async function optionalAuthenticateCustomer(req, res, next) {
     next(error);
   }
 }
+
+export async function optionallyAuthenticateCustomer(req, res, next) {
+  const authorization = req.get('authorization');
+  if (authorization !== undefined && !authorization.startsWith('Bearer '))
+    throw new HttpError(401, 'Invalid customer authentication');
+
+  const cookiePresent = Object.hasOwn(req.cookies ?? {}, COOKIE_NAME);
+  if (authorization === undefined && !cookiePresent) return next();
+  return authenticateCustomer(req, res, next);
+}
+
+// Acquire this lock before any installation lock. Logout holds it until the
+// session revocation and installation unlink commit together.
+export async function lockActiveCustomerSession({ sessionId, userId }, transaction) {
+  const session = await CustomerLoginLog.findOne({
+    where: { id: sessionId, customerId: userId },
+    transaction,
+    lock: transaction.LOCK.UPDATE,
+  });
+  if (!session || (session.expiresAt && session.expiresAt <= new Date()))
+    throw new HttpError(401, 'Session expired. Please log in again.');
+}
