@@ -16,6 +16,7 @@ import { isTrustedOrigin } from './config/origins.js';
 import { apiRoutes } from './routes/index.js';
 import { HttpError } from './shared/errors.js';
 import { paymentWebhook, paymentReturn } from './app/hdfc/callbacks.js';
+import { razorpayWebhook } from './app/razorpay/webhook.js';
 import { localImageDirectory } from './shared/image-client.js';
 
 const safeLogUrl = (url) =>
@@ -119,6 +120,13 @@ app.use('/api', (req, res, next) => {
   next();
 });
 app.post('/api/payments/hdfc/webhook', express.json({ limit: '64kb' }), paymentWebhook);
+const razorpayRawBody = express.raw({ type: 'application/json', limit: '64kb', inflate: false });
+app.post('/api/payments/razorpay/webhook', (req, res, next) => {
+  razorpayRawBody(req, res, (error) => {
+    if (error) return res.status(error.status === 413 ? 413 : 400).json({ error: 'Invalid Razorpay webhook body' });
+    return next();
+  });
+}, razorpayWebhook);
 app.get(['/api/payments/hdfc/return', '/api/payments/hdfc/return/:token'], paymentReturn);
 app.post(
   ['/api/payments/hdfc/return', '/api/payments/hdfc/return/:token'],

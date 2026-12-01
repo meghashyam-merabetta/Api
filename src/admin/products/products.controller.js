@@ -7,6 +7,7 @@ import {
 
 import { Op, QueryTypes } from 'sequelize';
 import { sequelize } from '../../config/database.js';
+import { env } from '../../config/env.js';
 import { models } from '../../models/index.js';
 import { HttpError } from '../../shared/errors.js';
 import { productImageUpload } from '../../shared/image_upload.js';
@@ -192,6 +193,20 @@ function pricesFrom(data, current = {}) {
 }
 
 export function productValues(data, current = null) {
+  const reservedCode = env.SENIOR_LIVING_PRODUCT_CODE.toUpperCase();
+  const nextCode = String(data.product_code ?? current?.product_code ?? '')
+    .trim()
+    .toUpperCase();
+  const nextSku = String(data.sku ?? current?.sku ?? '')
+    .trim()
+    .toUpperCase();
+  if (nextCode === reservedCode || nextSku === reservedCode) {
+    throw new HttpError(
+      403,
+      'Senior Living subscription plans are managed outside CMS products.',
+    );
+  }
+
   const values = Object.fromEntries(
     PRODUCT_COLUMNS.filter((key) => has(data, key)).map((key) => [key, data[key]]),
   );

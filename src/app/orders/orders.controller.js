@@ -7,127 +7,20 @@ import { QueryTypes } from 'sequelize';
 import { sequelize } from '../../config/database.js';
 import { HttpError } from '../../shared/errors.js';
 import { env } from '../../config/env.js';
-import { gatewayRequest, paymentUrl, requireGateway } from '../hdfc/client.js';
+import { paymentUrl, requireGateway } from '../hdfc/client.js';
+import { paise } from '../payments/amount.js';
+import { checkoutPaymentProvider, newCheckoutPaymentProvider, resolvePaymentGateway } from '../payments/gateways.js';
+import { settleRazorpay } from '../razorpay/settle.js';
+import { razorpayLaunchData, requireRazorpayActivation } from '../razorpay/activation.js';
+import { isTestCheckout, promoteCheckout, settleVerifiedPayment } from '../payments/settlement.js';
 import { resolveCoupon } from '../coupons/routes.js';
 import { couponDiscount } from '../coupons/pricing.js';
 import { reserveStock, settleStock } from './inventory.js';
 import { sellableProduct } from '../products/catalog.js';
-import {
-  activateSubscriptionForOrder,
-  geocodeLocation,
-} from '../senior-living/senior-living.service.js';
 import { paymentReturnUrl } from '../hdfc/return-token.js';
-export function isTestCheckout(row) {
-  return (
-    row.payload?.paymentEnvironment === 'sandbox' || row.payload?.isTestOrder === true
-  );
-}
-export function paise(value) {
-  const text = String(value);
-  if (!/^\d+(\.\d{1,2})?$/.test(text)) throw new HttpError(422, 'Invalid amount');
-  const [a, b = ''] = text.split('.');
-  const n = Number(a) * 100 + Number(b.padEnd(2, '0'));
-  if (!Number.isSafeInteger(n)) throw new HttpError(422, 'Invalid amount');
-  return n;
-}
-export function verifiedStatus(row, data) {
-  if (
-    data.order_id !== row.id ||
-    data.merchant_id !== env.HDFC_MERCHANT_ID ||
-    data.currency !== 'INR' ||
-    paise(data.amount) !== Number(row.amount_paise)
-  )
-    throw new HttpError(
-      502,
-      'Payment details could not be verified. Please contact support.',
-    );
-  // Gateway environment, not Node runtime mode, separates UAT from live payments.
-  if (data.status === 'CHARGED' && !isLivePayment(row, data) && !isSandboxPayment(row, data))
-    throw new HttpError(502, 'Payment success could not be verified. Please check the order status again.');
-  return data.status === 'CHARGED'
-    ? 'CHARGED'
-    : ['AUTHENTICATION_FAILED', 'AUTHORIZATION_FAILED', 'JUSPAY_DECLINED'].includes(
-          data.status,
-        )
-      ? 'FAILED'
-      : 'PENDING';
-}
-export function isSandboxPayment(row, data) {
-  if (
-    env.HDFC_ENVIRONMENT !== 'sandbox' ||
-    row.payload?.paymentEnvironment !== 'sandbox' ||
-    typeof data.txn_id !== 'string' ||
-    !data.txn_id.trim()
-  )
-    return false;
-  try {
-    if (!row.payment_url && row.payment_status === 'CHARGED') return true;
-    const url = new URL(row.payment_url);
-    return (
-      url.origin === 'https://smartgateway.hdfcuat.bank.in' &&
-      !url.username &&
-      !url.password
-    );
-  } catch {
-    return false;
-  }
-}
-export function isLivePayment(row, data) {
-  const gateway = String(data.txn_detail?.gateway || data.gateway || '')
-    .trim()
-    .toUpperCase();
-  const test = (value) =>
-    value === true || value === 'true' || value === 1 || value === '1';
-  return (
-    env.HDFC_ENVIRONMENT === 'production' &&
-    row.payload?.paymentEnvironment !== 'sandbox' &&
-    !String(row.payment_url || '').includes('hdfcuat.') &&
-    !!gateway &&
-    !['DUMMY', 'TEST', 'SANDBOX'].includes(gateway) &&
-    String(data.gateway_id) !== '100' &&
-    String(data.txn_detail?.gateway_id) !== '100' &&
-    !test(data.test_mode) &&
-    !test(data.txn_detail?.test_mode) &&
-    typeof data.txn_id === 'string' &&
-    !!data.txn_id.trim()
-  );
-}
-// Called under the checkout row lock, in the same transaction as stock settlement.
-async function promoteCheckout(id, transaction) {
-  const [promoted] = await sequelize.query(
-    `INSERT INTO orders(id,customer_id,request_key,fingerprint,amount_paise,currency,payment_status,session_state,payment_url,payment_expiry,payload,transaction_id,last_error,created_at,updated_at,stock_state,payment_checked_at,order_number)
-       SELECT id,customer_id,request_key,fingerprint,amount_paise,currency,payment_status,session_state,payment_url,payment_expiry,payload,transaction_id,last_error,created_at,updated_at,stock_state,payment_checked_at,order_number FROM product_checkouts WHERE id=:id AND payment_status IN ('CHARGED','COD')
-       AND COALESCE(payload->>'paymentEnvironment','')<>'sandbox' AND COALESCE(payload->>'isTestOrder','false')<>'true' AND COALESCE(payload->>'fulfillmentBlocked','false')<>'true'
-     ON CONFLICT(id) DO UPDATE SET payment_status=EXCLUDED.payment_status,stock_state=EXCLUDED.stock_state,
-       payload=EXCLUDED.payload,payment_url=EXCLUDED.payment_url,transaction_id=EXCLUDED.transaction_id,updated_at=EXCLUDED.updated_at RETURNING id`,
-    { replacements: { id }, type: QueryTypes.SELECT, transaction },
-  );
-  if (!promoted) return;
-  const [checkout] = await sequelize.query(
-    'SELECT payload FROM product_checkouts WHERE id=:id',
-    { replacements: { id }, type: QueryTypes.SELECT, transaction },
-  );
-  for (const item of checkout.payload.items) {
-    await sequelize.query(
-      'INSERT INTO order_details(order_id,product_id,quantity,unit_price_paise,snapshot' +
-        ',independent_product_id' +
-        ') VALUES(:id,:product,:qty,:unit,CAST(:snapshot AS jsonb)' +
-        ',:exactProduct' +
-        ') ON CONFLICT(order_id,product_id) DO NOTHING',
-      {
-        replacements: {
-          id,
-          product: item.id,
-          exactProduct: item.snapshot.productId ?? null,
-          qty: item.quantity,
-          unit: paise(item.snapshot.price),
-          snapshot: JSON.stringify(item.snapshot),
-        },
-        transaction,
-      },
-    );
-  }
-}
+export { isTestCheckout };
+export { paise };
+export { verifiedStatus, isSandboxPayment, isLivePayment } from '../hdfc/payment-strategy.js';
 export async function findOrder(id, customer) {
   const [row] = await sequelize.query(
     'SELECT * FROM product_checkouts WHERE id=:id' +
@@ -137,11 +30,19 @@ export async function findOrder(id, customer) {
   if (!row) throw new HttpError(404, 'Order not found');
   return row;
 }
-export async function syncOrder(row, { force = false } = {}) {
+export async function syncOrder(row, { force = false, expectedProvider } = {}) {
+  const provider = checkoutPaymentProvider(row);
+  if (expectedProvider && provider !== expectedProvider && provider !== null)
+    throw new HttpError(409, 'Checkout belongs to a different payment provider.');
   if (row.payment_status === 'COD') return row;
+  if (!provider) return row;
+  if (provider === 'razorpay') {
+    if (!row.payload.gatewayOrderId) return row;
+    const evidence = await resolvePaymentGateway(provider).getPaymentStatus({ checkout: row });
+    return settleRazorpay(row, evidence);
+  }
   if (row.payment_status === 'CHARGED' && !force) return row;
-  const data = await gatewayRequest('/orders/' + row.id, row.customer_id, undefined, row.payload?.gatewayAuthMode || 'jwt');
-  const status = verifiedStatus(row, data);
+  const { evidence: data, status } = await resolvePaymentGateway('hdfc').reconcilePayment({ checkout: row });
   if (row.payment_status === 'CHARGED' && status !== 'CHARGED')
     throw new HttpError(
       409,
@@ -152,110 +53,23 @@ export async function syncOrder(row, { force = false } = {}) {
   return findOrder(row.id, row.customer_id);
 }
 export async function applyPaymentStatus(id, data) {
-  return sequelize.transaction(async (transaction) => {
-    const [row] = await sequelize.query(
-      'SELECT * FROM product_checkouts WHERE id=:id FOR UPDATE',
-      {
-        replacements: { id },
-        type: QueryTypes.SELECT,
-        transaction,
-      },
-    );
-    if (!row) throw new HttpError(404, 'Order not found');
-    if (row.payment_status === 'COD') return row;
-    const status = verifiedStatus(row, data);
-    if (row.payment_status === 'CHARGED') return row;
-    let stock = row.stock_state;
-    const testOrder = isTestCheckout(row);
-    const legacyItems = !Array.isArray(row.payload?.items) || row.payload.items.some(item => !/^product:\d+$/.test(item.id));
-    if (legacyItems && status !== 'PENDING' && (stock === 'reserved' || stock === 'released')) {
-      stock = 'review';
-    }
-    if (!legacyItems && testOrder && stock === 'reserved' && status !== 'PENDING') {
-      await settleStock(row.id, false, transaction);
-      stock = 'released';
-    }
-    if (status === 'CHARGED' && row.payload?.cancelled) {
-      stock = 'review';
-    } else if (status === 'CHARGED' && !testOrder) {
-      if (stock === 'released') {
-        try {
-          await reserveStock(row.id, row.payload.items, transaction);
-          stock = 'reserved';
-        } catch (error) {
-          if (![409, 422].includes(error.status)) throw error;
-          stock = 'review';
-        }
-      }
-      if (stock === 'reserved') {
-        await settleStock(row.id, true, transaction);
-        stock = 'deducted';
-      }
-      // Old orders predate inventory tracking: never silently deduct them twice.
-      else if (stock === 'legacy') stock = 'review';
-    } else if (status === 'FAILED' && stock === 'reserved') {
-      await settleStock(row.id, false, transaction);
-      stock = 'released';
-    }
-    // A stale pending response must not revive an already failed payment link.
-    if (row.payment_status === 'FAILED' && status === 'PENDING') return row;
-    const label =
-      status === 'CHARGED'
-        ? stock === 'review'
-          ? 'Payment received - stock review'
-          : 'Confirmed'
-        : status === 'FAILED'
-          ? 'Cancelled'
-          : 'Payment pending';
-    const payment =
-      status === 'CHARGED' ? 'Paid' : status === 'FAILED' ? 'Failed' : 'Pending';
-    const payload = {
-      ...row.payload,
-      isTestOrder: testOrder,
-      fulfillmentBlocked:
-        testOrder || stock === 'review' || row.payload?.cancelled === true,
-      status:
-        testOrder && status === 'CHARGED'
-          ? 'Test payment successful - not for fulfilment'
-          : data.status === 'CHARGED' && status === 'FAILED'
-            ? 'Payment not verified'
-            : label,
-      paymentStatus: payment,
-    };
-    const url =
-      status === 'FAILED' || status === 'CHARGED'
-        ? null
-        : paymentUrl(data.payment_links?.web) || row.payment_url;
-    await sequelize.query(
-      'UPDATE product_checkouts SET payment_status=:status,stock_state=:stock,transaction_id=:txn,payment_url=:url,payload=CAST(:payload AS jsonb),payment_checked_at=now(),updated_at=now() WHERE id=:id',
-      {
-        replacements: {
-          id,
-          status,
-          stock,
-          txn: typeof data.txn_id === 'string' ? data.txn_id : null,
-          url,
-          payload: JSON.stringify(payload),
-        },
-        transaction,
-      },
-    );
-    if (status === 'CHARGED' && !testOrder) {
-      await promoteCheckout(id, transaction);
-      await activateSubscriptionForOrder(id, transaction);
-    }
+  return settleVerifiedPayment(id, (checkout) => {
+    if (checkoutPaymentProvider(checkout) !== 'hdfc')
+      throw new HttpError(409, 'Checkout belongs to a different payment provider.');
     return {
-      ...row,
-      payment_status: status,
-      stock_state: stock,
-      payload,
-      payment_url: url,
+      status: resolvePaymentGateway('hdfc').verifyPayment({ checkout }, data),
+      transactionId: typeof data.txn_id === 'string' ? data.txn_id : null,
+      pendingPaymentUrl: paymentUrl(data.payment_links?.web),
     };
   });
 }
 export function orderView(row) {
+  const payload = { ...row.payload };
+  delete payload.gatewayAccountRef;
+  const razorpay = payload.paymentProvider === 'razorpay';
+  if (payload.paymentProvider === 'hdfc') delete payload.paymentProvider;
   return {
-    ...row.payload,
+    ...payload,
     ...(row.payment_status === 'FAILED' ? { status: 'Cancelled', paymentStatus: 'Failed' } : {}),
     orderNumber: row.order_number || row.id,
     isTestOrder: isTestCheckout(row),
@@ -263,8 +77,8 @@ export function orderView(row) {
       isTestCheckout(row) ||
       row.payload?.fulfillmentBlocked === true ||
       row.stock_state === 'review',
-    paymentReturnUrl: row.payload?.paymentReturnUrl || env.HDFC_RETURN_URL || null,
-    receiptUrl: row.payment_status === 'CHARGED' ? paymentReturnUrl(row) : null,
+    paymentReturnUrl: razorpay ? null : row.payload?.paymentReturnUrl || env.HDFC_RETURN_URL || null,
+    receiptUrl: !razorpay && row.payment_status === 'CHARGED' ? paymentReturnUrl(row) : null,
     paymentUrl: ['CHARGED', 'FAILED'].includes(row.payment_status)
       ? null
       : paymentUrl(row.payment_url),
@@ -276,9 +90,11 @@ export function paymentGatewayMode(req) {
 export async function createOrder(req, res) {
   const b = req.validated;
   const cod = b.paymentMethod === 'cod';
-  const testOrder = env.HDFC_ENVIRONMENT === 'sandbox';
+  const provider = newCheckoutPaymentProvider(req);
+  const environment = provider === 'razorpay' ? env.RAZORPAY_ENVIRONMENT : env.HDFC_ENVIRONMENT;
+  const testOrder = environment === 'sandbox';
   const gatewayAuthMode = paymentGatewayMode(req);
-  if (!cod) {
+  async function requireHdfc() {
     try { requireGateway(gatewayAuthMode); }
     catch (error) {
       await recordProviderCall({ provider: 'hdfc', providerRequestId: randomUUID(), endpoint: '/session', method: 'POST', failure: 'gateway_configuration_error', responseBody: JSON.stringify({ environment: env.HDFC_ENVIRONMENT, stage: 'configuration', reason: error.message }) });
@@ -291,9 +107,6 @@ export async function createOrder(req, res) {
       422,
       'Add your mobile number and email to your profile before payment.',
     );
-  const seniorLivingCoords = b.seniorLivingLocation
-    ? await geocodeLocation(b.seniorLivingLocation)
-    : { lat: null, lng: null };
   const fingerprint = createHash('sha256')
     .update(
       JSON.stringify({
@@ -304,6 +117,7 @@ export async function createOrder(req, res) {
     )
     .digest('hex');
   let row;
+  let hdfcChecked = false;
   await sequelize.transaction(async (transaction) => {
     await sequelize.query('SELECT pg_advisory_xact_lock(hashtext(:key))', {
       replacements: { key: 'product-order:' + customer.id },
@@ -323,80 +137,54 @@ export async function createOrder(req, res) {
       row = old;
       return;
     }
+    if (provider === 'razorpay') await requireRazorpayActivation(transaction);
+    if (provider === 'hdfc') {
+      await requireHdfc();
+      hdfcChecked = true;
+    }
     const items = [];
     let subtotal = 0;
     for (const item of b.items) {
+      if (
+        item.id === 'product:78' ||
+        item.id.toUpperCase() === env.SENIOR_LIVING_PRODUCT_CODE.toUpperCase()
+      ) {
+        throw new HttpError(
+          400,
+          'Senior Living subscriptions must be purchased via /api/app/senior-living/subscription/checkout.',
+        );
+      }
       const product = await sellableProduct(item.id, item.quantity, transaction);
+      if (product.sku === env.SENIOR_LIVING_PRODUCT_CODE) {
+        throw new HttpError(
+          400,
+          'Senior Living subscriptions must be purchased via /api/app/senior-living/subscription/checkout.',
+        );
+      }
       const unit = paise(product.price);
       subtotal += unit * item.quantity;
       items.push({ ...item, snapshot: product });
     }
-    const isSeniorLivingOrder = items.some(
-      (i) => i.snapshot?.sku === env.SENIOR_LIVING_PRODUCT_CODE,
-    );
-    if (isSeniorLivingOrder && cod) {
-      throw new HttpError(400, 'Senior Living subscription requires online payment.');
-    }
-    if (isSeniorLivingOrder && !b.seniorLivingLocation) {
-      throw new HttpError(
-        400,
-        'seniorLivingLocation (area, city, state, pinCode) is required.',
-      );
-    }
     const coupon = await resolveCoupon(b.couponCode, 'products', transaction);
     const discount = couponDiscount(subtotal, coupon);
     const pricingSettings = await readPricingSettings(transaction);
-    const delivery = isSeniorLivingOrder
-      ? 0
-      : chargeBelow(
-          subtotal,
-          pricingSettings.product_delivery_below_paise,
-          pricingSettings.product_delivery_charge_paise,
-        );
-    const handling = isSeniorLivingOrder
-      ? 0
-      : chargeBelow(
-          subtotal,
-          pricingSettings.product_handling_below_paise,
-          pricingSettings.product_handling_charge_paise,
-        );
+    const delivery = chargeBelow(
+      subtotal,
+      pricingSettings.product_delivery_below_paise,
+      pricingSettings.product_delivery_charge_paise,
+    );
+    const handling = chargeBelow(
+      subtotal,
+      pricingSettings.product_handling_below_paise,
+      pricingSettings.product_handling_charge_paise,
+    );
     const total = subtotal - discount + delivery + handling;
     const id = await nextOrderId(transaction);
-    if (isSeniorLivingOrder) {
-      await sequelize.query(
-        `INSERT INTO oldagehome.senior_living_subscriptions (
-           customer_id, plan_code, amount_paise, duration_months,
-           unlock_limit, search_radius_km, area, city, state, pin_code,
-           target_lat, target_lng, status, payment_order_id, request_key
-         ) VALUES (
-           :customerId, 'senior-living-6m', :amountPaise, 6,
-           :unlockLimit, :searchRadiusKm, :area, :city, :state, :pinCode,
-           :targetLat, :targetLng, 'pending', :paymentOrderId, :requestKey
-         )`,
-        {
-          replacements: {
-            customerId: customer.id,
-            amountPaise: total,
-            unlockLimit: env.SENIOR_LIVING_UNLOCK_LIMIT,
-            searchRadiusKm: env.SENIOR_LIVING_SEARCH_RADIUS_KM,
-            area: b.seniorLivingLocation.area,
-            city: b.seniorLivingLocation.city,
-            state: b.seniorLivingLocation.state,
-            pinCode: b.seniorLivingLocation.pinCode,
-            targetLat: seniorLivingCoords.lat,
-            targetLng: seniorLivingCoords.lng,
-            paymentOrderId: id,
-            requestKey: b.requestKey,
-          },
-          transaction,
-        },
-      );
-    }
     const payload = {
       id,
       kind: 'products',
       inventorySchema: 'team-v1',
-      paymentReturnUrl: paymentReturnUrl({ id }),
+      paymentReturnUrl: provider === 'razorpay' ? null : paymentReturnUrl({ id }),
       date: new Date().toISOString(),
       status: cod
         ? testOrder
@@ -404,7 +192,9 @@ export async function createOrder(req, res) {
           : 'Confirmed'
         : 'Payment pending',
       paymentMethod: cod ? 'cod' : 'online',
-      paymentEnvironment: env.HDFC_ENVIRONMENT,
+      ...(provider ? { paymentProvider: provider } : {}),
+      paymentEnvironment: environment,
+      ...(provider === 'razorpay' ? { gatewayAccountRef: env.RAZORPAY_ACCOUNT_REF } : {}),
       gatewayAuthMode,
       isTestOrder: testOrder,
       fulfillmentBlocked: testOrder,
@@ -460,12 +250,26 @@ export async function createOrder(req, res) {
       customer_id: customer.id,
       payload,
       amount_paise: total,
+      currency: 'INR',
       payment_status: cod ? 'COD' : 'NEW',
       session_state: 'created',
     };
   });
+  if (checkoutPaymentProvider(row) === 'razorpay') {
+    if (['CHARGED', 'FAILED'].includes(row.payment_status)) return res.json(orderView(row));
+    if (!env.RAZORPAY_ENABLED || !['ready', 'created'].includes(row.session_state))
+      return res.status(202).json(orderView(row));
+    await requireRazorpayActivation();
+    if (row.session_state === 'ready' && row.payload.gatewayOrderId)
+      return res.json({ ...orderView(row), razorpay: razorpayLaunchData(row) });
+    const launch = await resolvePaymentGateway('razorpay').createPayment({ checkout: row });
+    row = await findOrder(row.id, customer.id);
+    if (row.payment_status === 'CHARGED') return res.json(orderView(row));
+    return res.status(201).json({ ...orderView(row), razorpay: launch });
+  }
   if (['CHARGED', 'FAILED', 'COD'].includes(row.payment_status) || row.payment_url)
     return res.json(orderView(row));
+  if (!hdfcChecked) await requireHdfc();
   // A previous timeout may have created a gateway session. Check it before retrying.
   if (row.session_state === 'unknown') {
     try {
@@ -490,20 +294,7 @@ export async function createOrder(req, res) {
   );
   if (!claim.length) return res.status(202).json(orderView(row));
   try {
-    const result = await gatewayRequest('/session', customer.id, {
-      order_id: row.id,
-      amount: (Number(row.amount_paise) / 100).toFixed(2),
-      customer_id: customer.id,
-      customer_email: customer.email,
-      customer_phone: customer.phone,
-      payment_page_client_id: env.HDFC_CLIENT_ID,
-      action: 'paymentPage',
-      currency: 'INR',
-      return_url: row.payload.paymentReturnUrl || env.HDFC_RETURN_URL,
-      description: 'Merabetta product order',
-      first_name: customer.firstName || '',
-      last_name: customer.lastName || '',
-    }, row.payload.gatewayAuthMode || 'jwt');
+    const result = await resolvePaymentGateway('hdfc').createPayment({ checkout: row, customer });
     const url = paymentUrl(result.payment_links?.web);
     if (result.order_id !== row.id || !url) throw Error('Invalid gateway session');
     if (result.sdk_payload && typeof result.sdk_payload === 'object' && result.sdk_payload.payload) {
@@ -549,9 +340,20 @@ export async function getOrder(req, res) {
   const row = await findOrder(req.validatedParams.id, req.credential.id);
   res.json(orderView(await syncOrder(row)));
 }
+export async function confirmOrderPayment(req, res) {
+  const row = await findOrder(req.validatedParams.id, req.credential.id);
+  if (checkoutPaymentProvider(row) !== 'razorpay')
+    throw new HttpError(409, 'Checkout is not assigned to Razorpay.');
+  const evidence = await resolvePaymentGateway('razorpay').getPaymentStatus({
+    checkout: row, confirmation: req.validated,
+  });
+  res.json(orderView(await settleRazorpay(row, evidence)));
+}
 export async function getPaymentSession(req, res) {
   res.set('Cache-Control', 'no-store');
   const row = await findOrder(req.validatedParams.id, req.credential.id);
+  if (checkoutPaymentProvider(row) === 'razorpay')
+    throw new HttpError(409, 'This checkout does not have an HDFC payment session.');
   if (['CHARGED', 'FAILED', 'COD'].includes(row.payment_status)) {
     throw new HttpError(409, 'This order is not available for payment. Refresh its status.');
   }
@@ -571,6 +373,7 @@ export async function listOrders(req, res) {
        AND COALESCE(payload->>'paymentEnvironment','')<>'sandbox' AND COALESCE(payload->>'isTestOrder','false')<>'true'
      UNION ALL
      SELECT * FROM product_checkouts c WHERE customer_id=:id
+       AND COALESCE(c.payload->>'kind', 'products') = 'products'
        AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.id=c.id AND o.payment_status IN ('CHARGED','COD')
          AND COALESCE(o.payload->>'paymentEnvironment','')<>'sandbox' AND COALESCE(o.payload->>'isTestOrder','false')<>'true')
      ORDER BY created_at DESC`,

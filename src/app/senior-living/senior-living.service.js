@@ -3,6 +3,14 @@ import { sequelize } from '../../config/database.js';
 import { env } from '../../config/env.js';
 import { logger } from '../../config/logger.js';
 
+export function allowTestSubscriptions() {
+  return (
+    env.NODE_ENV !== 'production' ||
+    env.RAZORPAY_ENVIRONMENT === 'sandbox' ||
+    env.HDFC_ENVIRONMENT === 'sandbox'
+  );
+}
+
 async function fetchLocationIqCoords(query) {
   if (!env.LOCATIONIQ_API_KEY || !query) return null;
   try {
@@ -40,33 +48,74 @@ export async function geocodeLocation({ area, city, state, pinCode }) {
   return pinOnly ?? { lat: null, lng: null };
 }
 
+export async function getSeniorLivingPlan(transaction, { lock = false } = {}) {
+  const [plan] = await sequelize.query(
+    `SELECT plan_code, plan_name, description, amount_paise, mrp_paise,
+            currency, duration_months, unlock_limit, search_radius_km, is_active
+     FROM oldagehome.senior_living_plans
+     WHERE plan_code = :planCode
+     ${lock ? 'FOR SHARE' : ''}`,
+    {
+      replacements: { planCode: env.SENIOR_LIVING_PLAN_CODE },
+      type: QueryTypes.SELECT,
+      transaction,
+    },
+  );
+  return plan ?? null;
+}
+
+export function serializePlan(plan) {
+  if (!plan) return null;
+  const amountPaise = Number(plan.amount_paise);
+  const mrpPaise = Number(plan.mrp_paise);
+  return {
+    planId: plan.plan_code,
+    planName: plan.plan_name,
+    description: plan.description ?? '',
+    priceInr: Math.round(amountPaise / 100),
+    mrpInr: Math.round(mrpPaise / 100),
+    amountPaise,
+    currency: plan.currency || 'INR',
+    durationMonths: Number(plan.duration_months),
+    unlockLimit: Number(plan.unlock_limit),
+    searchRadiusKm: Number(plan.search_radius_km),
+    active: Boolean(plan.is_active),
+  };
+}
+
 export async function findUnlockedHomeIds(
   { targetLat, targetLng, city, state, searchRadiusKm, unlockLimit },
   transaction,
 ) {
+  const allowFallback = env.SENIOR_LIVING_FALLBACK_NEARBY;
+
   if (Number.isFinite(targetLat) && Number.isFinite(targetLng)) {
     const rows = await sequelize.query(
       `WITH ranked AS (
          SELECT
-           h.id,
-           h.city,
-           h.state,
+           c.id,
+           c.city,
+           c.state,
            (
              6371 * ACOS(
                LEAST(1.0, GREATEST(-1.0,
-                 COS(RADIANS(:targetLat)) * COS(RADIANS(h.latitude)) *
-                 COS(RADIANS(h.longitude) - RADIANS(:targetLng)) +
-                 SIN(RADIANS(:targetLat)) * SIN(RADIANS(h.latitude))
+                 COS(RADIANS(:targetLat)) * COS(RADIANS(c.latitude)) *
+                 COS(RADIANS(c.longitude) - RADIANS(:targetLng)) +
+                 SIN(RADIANS(:targetLat)) * SIN(RADIANS(c.latitude))
                ))
              )
            ) AS distance_km
-         FROM oldagehome.poc_client h
-         WHERE h.status = 'ACTIVE'
-           AND h.latitude IS NOT NULL
-           AND h.longitude IS NOT NULL
+         FROM oldagehome.poc_client c
+         JOIN oldagehome.poc_admin a ON a.id = c.id
+         WHERE c.status = 'ACTIVE'
+           AND a.status = 'ACTIVE'
+           AND a.deleted_at IS NULL
+           AND c.latitude IS NOT NULL
+           AND c.longitude IS NOT NULL
        )
        SELECT id
        FROM ranked
+       ${allowFallback ? '' : 'WHERE distance_km <= :searchRadiusKm'}
        ORDER BY
          CASE
            WHEN distance_km <= :searchRadiusKm THEN 0
@@ -89,22 +138,25 @@ export async function findUnlockedHomeIds(
         transaction,
       },
     );
-    if (rows.length > 0) return rows.map((r) => r.id);
+    if (rows.length > 0 || !allowFallback) return rows.map((r) => r.id);
   }
 
-  // Fallback when coordinates are not yet populated
+  // Fallback when coordinates are not yet populated on poc_client
   const fallbackRows = await sequelize.query(
-    `SELECT id
-     FROM oldagehome.poc_client
-     WHERE status = 'ACTIVE'
+    `SELECT c.id
+     FROM oldagehome.poc_client c
+     JOIN oldagehome.poc_admin a ON a.id = c.id
+     WHERE c.status = 'ACTIVE'
+       AND a.status = 'ACTIVE'
+       AND a.deleted_at IS NULL
      ORDER BY
        CASE
-         WHEN LOWER(city) = LOWER(:city) THEN 0
-         WHEN LOWER(state) = LOWER(:state) THEN 1
+         WHEN LOWER(c.city) = LOWER(:city) THEN 0
+         WHEN LOWER(c.state) = LOWER(:state) THEN 1
          ELSE 2
        END ASC,
-       home_name ASC,
-       id ASC
+       c.home_name ASC,
+       c.id ASC
      LIMIT :unlockLimit`,
     {
       replacements: { city, state, unlockLimit },
@@ -115,7 +167,11 @@ export async function findUnlockedHomeIds(
   return fallbackRows.map((r) => r.id);
 }
 
-export async function activateSubscriptionForOrder(orderId, transaction) {
+export async function activateSubscriptionForOrder(
+  orderId,
+  transaction,
+  { isTest = false } = {},
+) {
   const [sub] = await sequelize.query(
     `SELECT id, area, city, state, pin_code, target_lat, target_lng,
             search_radius_km, unlock_limit, duration_months, status
@@ -127,14 +183,27 @@ export async function activateSubscriptionForOrder(orderId, transaction) {
 
   if (!sub || sub.status === 'active') return null;
 
-  const unlockedIds = await findUnlockedHomeIds(
-    {
-      targetLat: sub.target_lat,
-      targetLng: sub.target_lng,
+  let targetLat = sub.target_lat !== null ? Number(sub.target_lat) : null;
+  let targetLng = sub.target_lng !== null ? Number(sub.target_lng) : null;
+  if (!Number.isFinite(targetLat) || !Number.isFinite(targetLng)) {
+    const geocoded = await geocodeLocation({
+      area: sub.area,
       city: sub.city,
       state: sub.state,
-      searchRadiusKm: sub.search_radius_km,
-      unlockLimit: sub.unlock_limit,
+      pinCode: sub.pin_code,
+    });
+    targetLat = geocoded.lat;
+    targetLng = geocoded.lng;
+  }
+
+  const unlockedIds = await findUnlockedHomeIds(
+    {
+      targetLat,
+      targetLng,
+      city: sub.city,
+      state: sub.state,
+      searchRadiusKm: Number(sub.search_radius_km),
+      unlockLimit: Number(sub.unlock_limit),
     },
     transaction,
   );
@@ -142,6 +211,9 @@ export async function activateSubscriptionForOrder(orderId, transaction) {
   await sequelize.query(
     `UPDATE oldagehome.senior_living_subscriptions
      SET status = 'active',
+         is_test = :isTest,
+         target_lat = COALESCE(:targetLat, target_lat),
+         target_lng = COALESCE(:targetLng, target_lng),
          unlocked_home_ids = CAST(:unlockedIds AS jsonb),
          starts_at = NOW(),
          expires_at = NOW() + make_interval(months => :durationMonths),
@@ -150,12 +222,26 @@ export async function activateSubscriptionForOrder(orderId, transaction) {
     {
       replacements: {
         id: sub.id,
+        isTest: Boolean(isTest),
+        targetLat,
+        targetLng,
         unlockedIds: JSON.stringify(unlockedIds),
-        durationMonths: sub.duration_months,
+        durationMonths: Number(sub.duration_months),
       },
       transaction,
     },
   );
 
   return unlockedIds;
+}
+
+export async function failSubscriptionForOrder(orderId, transaction) {
+  await sequelize.query(
+    `UPDATE oldagehome.senior_living_subscriptions
+     SET status = 'failed',
+         updated_at = NOW()
+     WHERE payment_order_id = :orderId
+       AND status = 'pending'`,
+    { replacements: { orderId }, transaction },
+  );
 }

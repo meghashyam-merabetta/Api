@@ -36,7 +36,6 @@ import { labsRoutes as adminLabs } from '../admin/labs/labs.routes.js';
 import { enrollmentsRoutes as adminEnrollments } from '../admin/enrollments/enrollments.routes.js';
 import { appEnrollmentsRoutes } from '../app/enrollments/enrollments.routes.js';
 import { seniorLivingRoutes } from '../app/senior-living/senior-living.routes.js';
-import { oldAgeHomeRoutes } from '../app/old-age-homes/old-age-homes.routes.js';
 
 // Register new modules here. Realm chooses authentication centrally.
 const modules = [
@@ -103,7 +102,6 @@ const modules = [
   { path: '/app', realm: 'app', routes: masterRoutes },
   { path: '/app/enrollments', realm: 'app', routes: appEnrollmentsRoutes },
   { path: '/app', realm: 'app', routes: seniorLivingRoutes },
-  { path: '/app/old-age-homes', realm: 'app', routes: oldAgeHomeRoutes },
   { path: '/admin/auth', realm: 'admin', routes: adminAuthRoutes },
   { path: '/admin/brands', realm: 'admin', routes: brandsRoutes },
   { path: '/admin/variant-attributes', realm: 'admin', routes: variantAttributeRoutes },

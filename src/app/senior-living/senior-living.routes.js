@@ -1,17 +1,24 @@
 import { optionalAuthenticateCustomer } from '../../shared/customer-session.js';
 import {
   confirmAdmission,
+  confirmSubscriptionPayment,
   createEnquiry,
+  createSubscriptionCheckout,
   getOldAgeHome,
+  getPlan,
   getSubscription,
+  getSubscriptionCheckout,
   listEnquiries,
   listOldAgeHomes,
 } from './senior-living.controller.js';
 import {
   admissionConfirmSchema,
+  checkoutIdParamsSchema,
   createEnquirySchema,
+  createSubscriptionCheckoutSchema,
   homeIdParamsSchema,
   listHomesQuerySchema,
+  razorpayConfirmationSchema,
 } from './senior-living.schema.js';
 
 export const seniorLivingRoutes = [
@@ -33,8 +40,33 @@ export const seniorLivingRoutes = [
   },
   {
     method: 'get',
+    path: '/senior-living/plan',
+    auth: false,
+    handler: getPlan,
+  },
+  {
+    method: 'get',
     path: '/senior-living/subscription',
     handler: getSubscription,
+  },
+  {
+    method: 'post',
+    path: '/senior-living/subscription/checkout',
+    schema: createSubscriptionCheckoutSchema,
+    handler: createSubscriptionCheckout,
+  },
+  {
+    method: 'get',
+    path: '/senior-living/subscription/checkout/:id',
+    params: checkoutIdParamsSchema,
+    handler: getSubscriptionCheckout,
+  },
+  {
+    method: 'post',
+    path: '/senior-living/subscription/checkout/:id/payment-confirmation',
+    params: checkoutIdParamsSchema,
+    schema: razorpayConfirmationSchema,
+    handler: confirmSubscriptionPayment,
   },
   {
     method: 'post',

@@ -56,7 +56,13 @@ export function savedItemRoutes(kind) {
               )
             : isHomeWishlist
               ? await sequelize.query(
-                  "SELECT id FROM oldagehome.poc_client WHERE id = :homeId AND status = 'ACTIVE'",
+                  `SELECT c.id
+                   FROM oldagehome.poc_client c
+                   JOIN oldagehome.poc_admin a ON a.id = c.id
+                   WHERE c.id = :homeId
+                     AND c.status = 'ACTIVE'
+                     AND a.status = 'ACTIVE'
+                     AND a.deleted_at IS NULL`,
                   {
                     replacements: { homeId },
                     type: QueryTypes.SELECT,
