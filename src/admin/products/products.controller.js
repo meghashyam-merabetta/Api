@@ -7,7 +7,6 @@ import {
 
 import { Op, QueryTypes } from 'sequelize';
 import { sequelize } from '../../config/database.js';
-import { env } from '../../config/env.js';
 import { models } from '../../models/index.js';
 import { HttpError } from '../../shared/errors.js';
 import { productImageUpload } from '../../shared/image_upload.js';
@@ -193,7 +192,11 @@ function pricesFrom(data, current = {}) {
 }
 
 export function productValues(data, current = null) {
-  const reservedCode = env.SENIOR_LIVING_PRODUCT_CODE.toUpperCase();
+  const reservedCode = String(
+    process.env.SENIOR_LIVING_PRODUCT_CODE || 'SENIOR-LIVING-6M',
+  )
+    .trim()
+    .toUpperCase();
   const nextCode = String(data.product_code ?? current?.product_code ?? '')
     .trim()
     .toUpperCase();
@@ -463,7 +466,8 @@ async function inventoriesFor(productIds, transaction) {
       summary[field] += Number(warehouse[field] ?? 0);
     }
 
-    const { product_id: _productId, ...inventoryRow } = warehouse;
+    const inventoryRow = { ...warehouse };
+    delete inventoryRow.product_id;
     summary.warehouses.push(inventoryRow);
   }
 
