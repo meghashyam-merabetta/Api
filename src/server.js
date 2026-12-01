@@ -5,6 +5,7 @@ import { env } from './config/env.js';
 import { sequelize } from './config/database.js';
 import { logger } from './config/logger.js';
 import { startCatalogSyncWorker } from './app/redcliffe-labs/catalog.js';
+import { startCourierTracking } from './app/xpressbees/tracking-worker.js';
 
 import { startPaymentReconciliation } from './app/orders/reconcile.js';
 await sequelize.authenticate();
@@ -12,6 +13,7 @@ await assertTeamSchemaReady();
 const stopImageCleanupWorker = startImageCleanupWorker();
 const stopPaymentReconciliation = startPaymentReconciliation();
 const stopCatalogSyncWorker = startCatalogSyncWorker();
+const stopCourierTracking = startCourierTracking();
 const server = app.listen(env.PORT, () =>
   logger.info({ port: env.PORT }, 'API listening'),
 );
@@ -23,6 +25,7 @@ function shutdown(signal) {
   stopping = true;
   stopCatalogSyncWorker();
   stopPaymentReconciliation();
+  stopCourierTracking();
   logger.info({ signal }, 'Shutting down');
   const timeout = setTimeout(() => process.exit(1), 10000).unref();
   server.close(async () => {

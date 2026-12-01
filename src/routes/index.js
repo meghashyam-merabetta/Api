@@ -30,6 +30,8 @@ import { orderingRoutes } from '../admin/ordering/ordering.routes.js';
 import { warehousesRoutes } from '../admin/warehouses/warehouses.routes.js';
 import { env } from '../config/env.js';
 import { getSettings, updateSettings, settingsSchema } from '../app/pricing/settings.js';
+import { courierCustomerRoutes } from '../app/xpressbees/routes.js';
+import { courierAdminRoutes } from '../admin/xpressbees/routes.js';
 import { bannerRoutes as adminBanners } from '../admin/banners/banners.routes.js';
 import { couponRoutes as adminCoupons } from '../admin/coupons/coupons.routes.js';
 import { labsRoutes as adminLabs } from '../admin/labs/labs.routes.js';
@@ -79,6 +81,8 @@ const modules = [
     ],
   },
   { path: '/admin/ordering', realm: 'admin', routes: orderingRoutes },
+  { path: '/admin', realm: 'admin', routes: courierAdminRoutes },
+  { path: '/app', realm: 'app', routes: courierCustomerRoutes },
   { path: '/app', realm: 'app', routes: bannerRoutes },
   { path: '/app', realm: 'app', routes: contactRoutes },
   { path: '/app', realm: 'app', routes: couponRoutes },
