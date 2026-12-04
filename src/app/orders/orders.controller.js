@@ -269,7 +269,7 @@ export function paymentGatewayMode(req) {
 export async function createOrder(req, res) {
   const b = req.validated;
   const cod = b.paymentMethod === 'cod';
-  const testOrder = env.HDFC_ENVIRONMENT === 'sandbox';
+  const testOrder = !cod && env.HDFC_ENVIRONMENT === 'sandbox';
   const gatewayAuthMode = paymentGatewayMode(req);
   if (!cod) {
     try { requireGateway(gatewayAuthMode); }
@@ -348,7 +348,7 @@ export async function createOrder(req, res) {
           : 'Confirmed'
         : 'Payment pending',
       paymentMethod: cod ? 'cod' : 'online',
-      paymentEnvironment: env.HDFC_ENVIRONMENT,
+      paymentEnvironment: cod ? null : env.HDFC_ENVIRONMENT,
       gatewayAuthMode,
       isTestOrder: testOrder,
       fulfillmentBlocked: testOrder,
