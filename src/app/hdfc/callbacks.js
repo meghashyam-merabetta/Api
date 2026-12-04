@@ -53,7 +53,8 @@ export async function paymentReturn(req, res) {
       throw new HttpError(400, 'Payment order reference does not match');
   }
   let row = await findOrder(id);
-  if (checkoutPaymentProvider(row) === 'razorpay')
+  const provider = checkoutPaymentProvider(row);
+  if (provider === 'razorpay')
     throw new HttpError(409, 'Checkout belongs to a different payment provider.');
   let unverified = false;
   try {
@@ -67,5 +68,18 @@ export async function paymentReturn(req, res) {
   if (download && (unverified || row.payment_status !== 'CHARGED'))
     throw new HttpError(409, 'A receipt is available only after payment verification');
   if (download) res.set('Content-Disposition', `attachment; filename="Merabetta-receipt-${id}.html"`);
-  return res.status(unverified ? 202 : 200).type('html').send(receiptHtml(row, { unverified, download }));
+  let websiteReturnUrl;
+  if (
+    provider === 'hdfc' &&
+    row.payload?.kind === 'products' &&
+    row.payload.gatewayAuthMode === 'basic' &&
+    env.PAYMENT_WEB_ORIGIN.startsWith('https://') &&
+    env.ALLOWED_ORIGINS.includes(env.PAYMENT_WEB_ORIGIN)
+  ) {
+    const url = new URL('/payment/result', env.PAYMENT_WEB_ORIGIN);
+    url.searchParams.set('orderId', id);
+    websiteReturnUrl = url.href;
+  }
+  return res.status(unverified ? 202 : 200).type('html')
+    .send(receiptHtml(row, { unverified, download, websiteReturnUrl }));
 }

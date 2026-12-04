@@ -11,6 +11,7 @@ import { paymentReturnUrl, verifyReturnToken } from '../src/app/hdfc/return-toke
 import { paymentReturn } from '../src/app/hdfc/callbacks.js';
 import { receiptHtml } from '../src/app/hdfc/receipt.js';
 import { gatewayTransport } from '../src/app/hdfc/transport.js';
+import { paymentUrl } from '../src/app/hdfc/client.js';
 import { setupHdfc, bankRead, bankResponse } from '../test-support/hdfc.js';
 
 const id = 'MB1234567890abcdef12';
@@ -101,6 +102,68 @@ function response() {
     },
   };
 }
+test('sandbox hosted URL accepts only the exact UAT origin', (t) => {
+  setup(t);
+  assert.equal(paymentUrl('https://smartgateway.hdfcuat.bank.in/pay/test'),
+    'https://smartgateway.hdfcuat.bank.in/pay/test');
+  for (const url of [
+    'http://smartgateway.hdfcuat.bank.in/pay/test',
+    'https://smartgateway.hdfcuat.bank.in:444/pay/test',
+    'https://user@smartgateway.hdfcuat.bank.in/pay/test',
+    'https://smartgateway.hdfc.bank.in/pay/test',
+    'https://smartgateway.hdfcuat.bank.in.example/pay/test',
+  ]) assert.equal(paymentUrl(url), null);
+});
+
+for (const [status, title, code] of [
+  ['CHARGED', 'Payment successful', 200],
+  ['AUTHORIZING', 'Payment verification pending', 200],
+  ['AUTHORIZATION_FAILED', 'Payment unsuccessful', 200],
+  ['CANCELLED', 'Payment verification pending', 200],
+  ['outage', 'Payment verification pending', 202],
+]) {
+  test(`signed Basic product return for ${status} links to the configured website`, async (t) => {
+    const row = setup(t);
+    const origin = 'https://stage.merabetta.com';
+    Object.assign(env, { PAYMENT_WEB_ORIGIN: origin, ALLOWED_ORIGINS: [origin], PAYMENT_WEB_PROVIDER: 'razorpay' });
+    Object.assign(row.payload, {
+      kind: 'products', paymentProvider: 'hdfc', gatewayAuthMode: 'basic',
+      checkoutOrigin: 'https://untrusted.example',
+    });
+    t.mock.method(sequelize, 'transaction', async (fn) => fn({}));
+    t.mock.method(sequelize, 'query', async (sql, options) => {
+      if (sql.startsWith('SELECT * FROM product_checkouts')) return [row];
+      if (sql.startsWith('UPDATE product_checkouts SET')) {
+        row.payment_status = options.replacements.status;
+        row.payload = JSON.parse(options.replacements.payload);
+      }
+      return [];
+    });
+    const gateway = t.mock.method(gatewayTransport, 'request', async (url, options) => {
+      assert.equal(url, 'https://smartgateway.hdfcuat.bank.in/orders/' + id);
+      assert.equal(options.method, 'GET');
+      if (status === 'outage') throw Error('fixture unavailable');
+      return { status: 200, text: JSON.stringify({ ...paid, status }) };
+    });
+    const req = {
+      params: { token: paymentReturnUrl(row).split('/').pop() },
+      query: { order_id: id, status: 'CHARGED', next: 'https://untrusted.example' },
+    };
+    const res = response();
+    await paymentReturn(req, res);
+    assert.equal(gateway.mock.callCount(), 1);
+    assert.equal(res.statusCode, code);
+    assert.ok(res.html.includes(title));
+    assert.ok(res.html.includes(`href="${origin}/payment/result?orderId=${id}"`));
+    assert.doesNotMatch(res.html, /untrusted\.example|merabetta:\/\//);
+    if (status === 'AUTHORIZING') {
+      env.ALLOWED_ORIGINS = [];
+      const disallowed = response();
+      await paymentReturn(req, disallowed);
+      assert.doesNotMatch(disallowed.html, /\/payment\/result/);
+    }
+  });
+}
 test('return ignores forged success, calls Status API and displays pending', async (t) => {
   const row = setup(t, { jwt: true });
   let calls = 0;
@@ -131,6 +194,7 @@ test('return ignores forged success, calls Status API and displays pending', asy
   assert.match(res.html, /Payment verification pending/);
   assert.match(res.html, /INR 123.45/);
   assert.doesNotMatch(res.html, /Download receipt/);
+  assert.match(res.html, /href="merabetta:\/\/payment-return"/);
 });
 test('return rejects wrong order before accessing database', async (t) => {
   const row = setup(t);
