@@ -35,6 +35,8 @@ export function publicProductAttributes(specifications, product = {}, details = 
       if (!internal.test(key) && (attributes[key] === undefined || attributes[key] === null)) attributes[key] = value;
     }
   }
+  if (attributes.hsn_code == null && product?.hsn_code) attributes.hsn_code = product.hsn_code;
+  if (attributes.tax_rate == null && product?.tax_rate != null) attributes.tax_rate = product.tax_rate;
   for (const key of ['size', 'dimensions', 'dimension', 'length', 'width', 'height', 'weight', 'product_weight', 'product_length', 'product_width', 'product_height', 'ideal_for', 'pack_of', 'pack_size', 'pack_quantity', 'colour', 'color', 'material', 'model', 'manufacturer', 'country_of_origin', 'warranty']) {
     const value = details?.[key] ?? product?.[key];
     if ((attributes[key] === null || attributes[key] === undefined) && value !== null && value !== undefined && value !== '') attributes[key] = value;

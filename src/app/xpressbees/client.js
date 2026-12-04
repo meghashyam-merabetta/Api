@@ -79,9 +79,17 @@ export function createXpressbeesClient({ token = '', email = '', password = '', 
       }
     }
     let result;
-    try { result = await response.json(); } catch { throw new HttpError(502, 'Courier returned an invalid response.'); }
-    if (!response.ok || result?.status !== true)
-      throw new HttpError(502, 'Courier rejected the request or returned an unconfirmed response.');
+    try { result = await response.json(); } catch { throw new HttpError(502, 'Xpressbees returned an unreadable response (HTTP ' + response.status + ').'); }
+    if (!response.ok || result?.status !== true) {
+      const message = typeof result?.message === 'string' ? result.message : '';
+      const topic = /warehouse|pickup location/i.test(message) ? ' Check the registered pickup warehouse.' :
+        /pincode|pin code|serviceab/i.test(message) ? ' Check pickup and delivery pincode serviceability.' :
+        /balance|wallet/i.test(message) ? ' Check the courier account balance.' : '';
+      const bookingMessage = path === '/api/shipments2' && !/token|password|authorization|bearer/i.test(message)
+        ? message.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim().slice(0, 240) : '';
+      throw new HttpError(502, 'Xpressbees rejected the request (HTTP ' + response.status + ').' +
+        (bookingMessage ? ' ' + bookingMessage : '') + topic);
+    }
     return result.data ?? null;
   }
   const awb = value => {

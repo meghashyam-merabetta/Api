@@ -205,7 +205,7 @@ export function paymentGatewayMode(req) {
 export async function createOrder(req, res) {
   const b = req.validated;
   const cod = b.paymentMethod === 'cod';
-  const testOrder = env.HDFC_ENVIRONMENT === 'sandbox';
+  const testOrder = !cod && env.HDFC_ENVIRONMENT === 'sandbox';
   const gatewayAuthMode = paymentGatewayMode(req);
   if (!cod) {
     try { requireGateway(gatewayAuthMode); }
@@ -271,7 +271,7 @@ export async function createOrder(req, res) {
       date: new Date().toISOString(),
       status: cod ? (testOrder ? 'Test order - not for fulfilment' : 'Confirmed') : 'Payment pending',
       paymentMethod: cod ? 'cod' : 'online',
-      paymentEnvironment: env.HDFC_ENVIRONMENT,
+      paymentEnvironment: cod ? null : env.HDFC_ENVIRONMENT,
       gatewayAuthMode,
       isTestOrder: testOrder,
       fulfillmentBlocked: testOrder,

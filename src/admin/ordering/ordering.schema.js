@@ -24,5 +24,5 @@ export const orderingQuery = z.object({
   if (value.from && value.to && value.from > value.to)
     ctx.addIssue({ code: 'custom', path: ['to'], message: 'to must be on or after from' });
 });
-export const productParams = z.object({ id: z.string().regex(/^MB\d{11}$/) });
+export const productParams = z.object({ id: z.string().regex(/^MB(?:[0-9]{11}|[a-f0-9]{18})$/) });
 export const labParams = z.object({ id: z.string().regex(/^\d{1,100}$/) });
